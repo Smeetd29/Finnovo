@@ -1,0 +1,246 @@
+import io
+import shutil
+import tempfile
+from datetime import timedelta
+from decimal import Decimal
+
+from django.contrib.auth.models import User
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase, override_settings
+from PIL import Image
+from rest_framework.test import APIClient
+
+from finance.models import Account, Bill, Category, Customer, Invoice, Transaction
+from finance.services import demo
+from finance.services.common import user_today
+
+PASSWORD = "correct-horse-battery"
+
+
+def png() -> bytes:
+    out = io.BytesIO()
+    Image.new("RGB", (20, 20), "white").save(out, "PNG")
+    return out.getvalue()
+
+
+class SessionTests(TestCase):
+    def setUp(self):
+        self.client = APIClient(enforce_csrf_checks=True)
+
+    def token(self):
+        self.client.get("/api/auth/session")
+        return self.client.cookies["csrftoken"].value
+
+    def post(self, path, data):
+        return self.client.post(path, data, format="json", HTTP_X_CSRFTOKEN=self.token())
+
+    def test_sign_up_out_and_in(self):
+        r = self.post("/api/auth/register", {"email": "Ana@Example.com", "password": PASSWORD})
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertEqual(r.data["user"]["email"], "ana@example.com")
+        self.assertEqual(self.client.get("/api/accounts").status_code, 200)
+        self.assertEqual(self.post("/api/auth/logout", {}).status_code, 204)
+        self.assertEqual(self.client.get("/api/accounts").status_code, 401)
+        self.assertEqual(self.post("/api/auth/login", {"email": "ana@example.com", "password": "nope"}).status_code, 400)
+        self.assertEqual(self.post("/api/auth/login", {"email": "ANA@example.com", "password": PASSWORD}).status_code, 200)
+
+    def test_requests_without_csrf_token_are_refused(self):
+        body = {"email": "a@example.com", "password": PASSWORD}
+        for path in ("register", "login", "demo"):
+            self.assertEqual(self.client.post(f"/api/auth/{path}", body, format="json").status_code, 403)
+        self.post("/api/auth/register", body)
+        r = self.client.post("/api/goals", {}, format="json")
+        self.assertEqual(r.status_code, 403)
+
+    def test_weak_and_duplicate_registrations(self):
+        self.assertIn("password", self.post("/api/auth/register", {"email": "a@example.com", "password": "12345"}).data)
+        self.post("/api/auth/register", {"email": "a@example.com", "password": PASSWORD})
+        r = self.post("/api/auth/register", {"email": "A@example.com", "password": PASSWORD})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("email", r.data)
+
+    def test_demo_account_is_private_and_can_be_turned_off(self):
+        r = self.post("/api/auth/demo", {})
+        self.assertEqual(r.status_code, 201)
+        self.assertTrue(r.data["user"]["is_demo"])
+        self.assertGreater(self.client.get("/api/transactions").json()["count"], 100)
+        with override_settings(ALLOW_DEMO_ACCOUNTS=False):
+            self.assertEqual(self.post("/api/auth/demo", {}).status_code, 403)
+
+
+class ApiCase(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("ana@example.com", password=PASSWORD)
+        self.other = User.objects.create_user("bob@example.com", password=PASSWORD)
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+        self.today = user_today(self.user)
+        self.account = Account.objects.create(user=self.user, name="Checking", opening_balance=1000)
+        self.food = Category.objects.create(user=self.user, name="Food", monthly_budget=300)
+
+    def add(self, amount, days_ago=0, payee="Shop", **extra):
+        return Transaction.objects.create(
+            user=self.user, account=self.account, payee=payee, amount=Decimal(str(amount)),
+            date=self.today - timedelta(days=days_ago), **extra,
+        )
+
+
+class RecordTests(ApiCase):
+    def test_transaction_round_trip_updates_balance(self):
+        r = self.client.post("/api/transactions", {
+            "account": self.account.id, "category": self.food.id, "date": str(self.today),
+            "payee": "Market", "amount": "-42.50"}, format="json")
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertEqual(self.client.get("/api/accounts").json()[0]["balance"], 957.5)
+        pk = r.json()["id"]
+        self.client.patch(f"/api/transactions/{pk}", {"amount": "-2.50"}, format="json")
+        self.assertEqual(self.client.get("/api/accounts").json()[0]["balance"], 997.5)
+        self.assertEqual(self.client.delete(f"/api/transactions/{pk}").status_code, 204)
+        self.assertEqual(self.client.get("/api/accounts").json()[0]["balance"], 1000)
+
+    def test_other_peoples_records_are_invisible_and_unusable(self):
+        theirs = Account.objects.create(user=self.other, name="Secret")
+        row = Transaction.objects.create(user=self.other, account=theirs, payee="X", amount=-5, date=self.today)
+        customer = Customer.objects.create(user=self.other, name="C")
+        invoice = Invoice.objects.create(user=self.other, customer=customer, amount=5, due_date=self.today)
+        for path in (f"accounts/{theirs.id}", f"transactions/{row.id}", f"invoices/{invoice.id}"):
+            self.assertEqual(self.client.get(f"/api/{path}").status_code, 404)
+            self.assertEqual(self.client.delete(f"/api/{path}").status_code, 404)
+        r = self.client.post("/api/transactions", {
+            "account": theirs.id, "date": str(self.today), "payee": "Y", "amount": "1"}, format="json")
+        self.assertIn("account", r.json())
+        self.assertEqual(self.client.post("/api/transactions/bulk-delete", {"ids": [row.id]}, format="json").json(), {"deleted": 0})
+        self.assertTrue(Transaction.objects.filter(pk=row.pk).exists())
+
+    def test_filters(self):
+        self.add(-10, 1, "Bakery", category=self.food)
+        self.add(500, 2, "Client")
+        self.add(-20, 60, "Bakery")
+        get = lambda q: self.client.get(f"/api/transactions?{q}").json()
+        self.assertEqual(get("q=bak")["count"], 2)
+        self.assertEqual(get(f"q=bak&start={self.today - timedelta(days=5)}")["count"], 1)
+        self.assertEqual(get("kind=in")["money_in"], 500)
+        self.assertEqual(get("category=none")["count"], 2)
+        self.assertEqual(get(f"category={self.food.id}")["count"], 1)
+        self.assertEqual(self.client.get("/api/transactions?start=yesterday").status_code, 400)
+
+    def test_duplicate_names_rejected(self):
+        r = self.client.post("/api/categories", {"name": " food "}, format="json")
+        self.assertEqual(r.status_code, 400)
+
+    def test_settling_a_bill_posts_once(self):
+        bill = Bill.objects.create(user=self.user, payee="Vendor", amount=200, due_date=self.today)
+        url = f"/api/bills/{bill.id}/settle"
+        self.assertEqual(self.client.post(url, {"account": self.account.id}, format="json").status_code, 200)
+        self.assertEqual(self.client.post(url, {"account": self.account.id}, format="json").status_code, 409)
+        self.assertEqual(self.client.get("/api/accounts").json()[0]["balance"], 800)
+
+    def test_invoice_creates_and_reuses_customer(self):
+        for _ in range(2):
+            r = self.client.post("/api/invoices", {"customer": "Acme", "amount": 50, "due_date": str(self.today)}, format="json")
+            self.assertEqual(r.status_code, 201, r.data)
+        self.assertEqual(Customer.objects.filter(user=self.user).count(), 1)
+        r = self.client.post(f"/api/invoices/{r.json()['id']}/settle", {"account": self.account.id}, format="json")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(self.client.get("/api/accounts").json()[0]["balance"], 1050)
+
+    def test_profile_validation(self):
+        self.assertEqual(self.client.patch("/api/profile", {"timezone": "Mars/Base"}, format="json").status_code, 400)
+        self.assertEqual(self.client.patch("/api/profile", {"timezone": "../etc"}, format="json").status_code, 400)
+        self.assertEqual(self.client.patch("/api/profile", {"timezone": "Asia/Kolkata", "currency": "INR"}, format="json").status_code, 200)
+
+    def test_sample_data_never_touches_a_real_ledger(self):
+        self.assertEqual(self.client.post("/api/sample-data").status_code, 409)
+        self.assertEqual(Account.objects.filter(user=self.user).count(), 1)
+
+
+class ReceiptTests(ApiCase):
+    def setUp(self):
+        super().setUp()
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        override = override_settings(MEDIA_ROOT=folder)
+        override.enable()
+        self.addCleanup(override.disable)
+
+    def test_upload_view_and_remove(self):
+        url = f"/api/transactions/{self.add(-5).id}/receipt"
+        r = self.client.post(url, {"receipt": SimpleUploadedFile("a.png", png(), "image/png")}, format="multipart")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertTrue(r.json()["has_receipt"])
+        image = self.client.get(url)
+        self.assertEqual(image["Content-Type"], "image/png")
+        self.assertEqual(b"".join(image.streaming_content), png())
+        image.close()
+        stranger = APIClient()
+        stranger.force_authenticate(self.other)
+        self.assertEqual(stranger.get(url).status_code, 404)
+        self.assertFalse(self.client.delete(url).json()["has_receipt"])
+
+    def test_non_images_rejected(self):
+        url = f"/api/transactions/{self.add(-5).id}/receipt"
+        page = SimpleUploadedFile("a.png", b"<script>alert(1)</script>", "image/png")
+        self.assertEqual(self.client.post(url, {"receipt": page}, format="multipart").status_code, 400)
+
+
+class CsvTests(ApiCase):
+    def load(self, text):
+        file = SimpleUploadedFile("t.csv", text.encode())
+        return self.client.post("/api/transactions/import", {"account": self.account.id, "file": file}, format="multipart")
+
+    def test_import_reports_bad_rows_and_skips_repeats(self):
+        self.add(-3, 5, "Cafe", category=self.food)
+        text = (
+            "Date,Payee,Amount,Category\n2026-01-05,Cafe,-4.50,\n2026-01-05,Cafe,-4.50,\n"
+            '2026-01-06,Client,"$1,200.00",Sales\nsoon,Cafe,1,\n2026-01-07,Cafe,abc,\n2026-01-08,Refund,(12.00),\n'
+        )
+        r = self.load(text).json()
+        self.assertEqual((r["imported"], r["duplicates"], r["error_count"]), (4, 0, 2))
+        self.assertEqual([e["line"] for e in r["errors"]], [5, 6])
+        self.assertEqual(Transaction.objects.filter(payee="Cafe", category=self.food).count(), 3)
+        self.assertEqual(Transaction.objects.get(payee="Refund").amount, Decimal("-12"))
+        r = self.load(text).json()
+        self.assertEqual((r["imported"], r["duplicates"]), (0, 4))
+
+    def test_missing_columns(self):
+        self.assertIn("file", self.load("when,who\n1,2\n").json())
+
+    def test_export_neutralises_formulas(self):
+        self.add(-1, payee="=HYPERLINK(1)")
+        body = b"".join(self.client.get("/api/transactions/export").streaming_content).decode()
+        self.assertIn("'=HYPERLINK(1)", body)
+        self.assertIn("-1.00", body)
+
+
+class ReportTests(ApiCase):
+    def test_summary_matches_ledger_and_ignores_transfers(self):
+        self.add(1000, 3)
+        self.add(-250, 2, category=self.food)
+        self.add(-999, 2, is_transfer=True)
+        self.add(-100, 40, category=self.food)
+        r = self.client.get("/api/summary").json()
+        self.assertEqual((r["income"], r["expenses"], r["net"], r["savings_rate_pct"]), (1000, 250, 750, 75))
+        self.assertEqual(r["changes"]["expenses"], 150)
+        self.assertIsNone(r["changes"]["income"])
+        self.assertEqual(len(r["days"]), 30)
+        self.assertEqual(sum(d["expenses"] for d in r["days"]), 250)
+        self.assertEqual(r["balance"], 1000 + 1000 - 250 - 999 - 100)
+
+    def test_bad_ranges(self):
+        for q in ("start=2026-02-01&end=2026-01-01", "start=1900-01-01&end=2026-01-01"):
+            self.assertEqual(self.client.get(f"/api/summary?{q}").status_code, 400)
+        self.assertEqual(self.client.get("/api/budgets?month=2026-13").status_code, 400)
+
+    def test_every_report_works_when_empty(self):
+        self.account.delete()
+        for path in ("summary", "budgets", "alerts", "customer-insights", "products"):
+            self.assertEqual(self.client.get(f"/api/{path}").status_code, 200, path)
+        self.assertEqual(self.client.post("/api/forecast", {}, format="json").status_code, 200)
+
+    def test_every_report_works_with_demo_data(self):
+        demo.seed(self.other)
+        self.client.force_authenticate(self.other)
+        for path in ("summary", "budgets", "alerts", "customer-insights", "products", "goals", "invoices"):
+            r = self.client.get(f"/api/{path}")
+            self.assertEqual(r.status_code, 200, path)
+            self.assertTrue(r.json(), path)

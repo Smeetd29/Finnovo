@@ -1,330 +1,291 @@
 "use client";
 
-import { format } from "date-fns";
-import { ImageIcon, Plus, Upload } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, Download, Paperclip, Pencil, Plus, Search, Trash2, Upload } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useDeferredValue, useEffect, useState } from "react";
 
-import { DashboardPageShell } from "@/components/dashboard/dashboard-page-shell";
-import { Badge } from "@/components/ui/badge";
+import { Choice, ConfirmDialog, type Option } from "@/components/app/form";
+import { Empty, Loaded, Page, Panel, Tag } from "@/components/app/page";
+import { ImportDialog } from "@/components/transactions/import-dialog";
+import { TransactionDialog } from "@/components/transactions/transaction-dialog";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { formatCurrencyDetailed } from "@/lib/utils";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { api, query } from "@/lib/api";
+import { day } from "@/lib/dates";
+import { useApi, useChange, useMoney } from "@/lib/hooks";
+import type { Account, Category, Transaction, TransactionPage } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
-type TxRow = {
-  id: string;
-  date: Date;
-  payee: string;
-  category: string;
-  amount: number;
-  /** Local object URL for receipt preview — only in this session */
-  receiptUrl?: string | null;
-};
+const PAGE_SIZE = 25;
 
-const CATEGORY_OPTIONS = [
-  "Income",
-  "Rent",
-  "Food",
-  "Utilities",
-  "Transport",
-  "Other",
-] as const;
-
-function seedRows(): TxRow[] {
-  const base = [
-    { date: new Date(2026, 2, 24), payee: "Payroll deposit", category: "Income", amount: 3200 },
-    { date: new Date(2026, 2, 23), payee: "City Property Mgmt", category: "Rent", amount: -1200 },
-    { date: new Date(2026, 2, 22), payee: "Whole Foods", category: "Food", amount: -86.42 },
-    { date: new Date(2026, 2, 21), payee: "Utility Co", category: "Utilities", amount: -94.1 },
-    { date: new Date(2026, 2, 20), payee: "Gas station", category: "Transport", amount: -48 },
-    { date: new Date(2026, 2, 19), payee: "Coffee shop", category: "Food", amount: -12.5 },
-    { date: new Date(2026, 2, 18), payee: "Transfer in", category: "Income", amount: 500 },
-  ];
-  return base.map((r, i) => ({
-    id: `seed_${i}`,
-    ...r,
-  }));
+export default function TransactionsRoute() {
+  return (
+    <Suspense>
+      <Transactions />
+    </Suspense>
+  );
 }
 
-export default function TransactionsPage() {
-  const [rows, setRows] = useState<TxRow[]>(seedRows);
-  const [open, setOpen] = useState(false);
+function Transactions() {
+  const money = useMoney();
+  const linked = useSearchParams();
+  const [filters, setFilters] = useState({
+    q: "",
+    account: linked.get("account") ?? "all",
+    category: linked.get("category") ?? "all",
+    kind: "all",
+    start: "",
+    end: "",
+  });
+  const [page, setPage] = useState(1);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [editing, setEditing] = useState<Transaction | "new" | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [removing, setRemoving] = useState<number[] | null>(null);
+  const [receipt, setReceipt] = useState<Transaction | null>(null);
 
-  const [payee, setPayee] = useState("");
-  const [category, setCategory] = useState<string>(CATEGORY_OPTIONS[0]!);
-  const [amountStr, setAmountStr] = useState("");
-  const [dateStr, setDateStr] = useState(format(new Date(), "yyyy-MM-dd"));
-  const [receiptPreview, setReceiptPreview] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const formId = useId();
+  const accounts = useApi<Account[]>("accounts");
+  const categories = useApi<Category[]>("categories");
+  const q = useDeferredValue(filters.q.trim());
+  const active = Object.fromEntries(
+    Object.entries({ ...filters, q }).filter(([, v]) => v && v !== "all"),
+  );
+  const rows = useApi<TransactionPage>(`transactions${query({ ...active, page, page_size: PAGE_SIZE })}`);
 
-  const revokePreview = useCallback(() => {
-    setReceiptPreview((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return null;
-    });
-  }, []);
+  const set = (change: Partial<typeof filters>) => {
+    setFilters((f) => ({ ...f, ...change }));
+    setPage(1);
+    setSelected(new Set());
+  };
 
+  // Deleting the last rows of the last page leaves it empty; step back.
   useEffect(() => {
-    return () => {
-      if (receiptPreview) URL.revokeObjectURL(receiptPreview);
-    };
-  }, [receiptPreview]);
+    if (rows.isError && page > 1) setPage((p) => p - 1);
+  }, [rows.isError, page]);
 
-  const onPickFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    revokePreview();
-    if (!file || !file.type.startsWith("image/")) {
-      setReceiptPreview(null);
-      return;
-    }
-    setReceiptPreview(URL.createObjectURL(file));
-    e.target.value = "";
-  };
+  const remove = useChange((ids: number[]) => api.post<{ deleted: number }>("transactions/bulk-delete", { ids }), {
+    success: ({ deleted }) => `${deleted} ${deleted === 1 ? "transaction" : "transactions"} deleted`,
+    onDone: () => {
+      setRemoving(null);
+      setSelected(new Set());
+    },
+  });
 
-  const resetForm = () => {
-    setPayee("");
-    setCategory(CATEGORY_OPTIONS[0]!);
-    setAmountStr("");
-    setDateStr(format(new Date(), "yyyy-MM-dd"));
-    revokePreview();
-  };
-
-  const handleOpenChange = (next: boolean) => {
-    setOpen(next);
-    if (!next) resetForm();
-  };
-
-  const addTransaction = () => {
-    const amount = Number.parseFloat(amountStr);
-    if (!payee.trim() || Number.isNaN(amount)) return;
-
-    const id =
-      typeof crypto !== "undefined" && crypto.randomUUID
-        ? crypto.randomUUID()
-        : `tx_${Date.now()}`;
-
-    const receiptUrl = receiptPreview;
-
-    const newRow: TxRow = {
-      id,
-      date: new Date(dateStr + "T12:00:00"),
-      payee: payee.trim(),
-      category,
-      amount,
-      receiptUrl: receiptUrl ?? undefined,
-    };
-
-    setRows((r) => [newRow, ...r]);
-    setReceiptPreview(null);
-    setPayee("");
-    setCategory(CATEGORY_OPTIONS[0]!);
-    setAmountStr("");
-    setDateStr(format(new Date(), "yyyy-MM-dd"));
-    setOpen(false);
-  };
+  const accountOptions = named(accounts.data);
+  const noAccounts = accounts.data?.length === 0;
+  const ready = Boolean(accounts.data?.length && categories.data);
 
   return (
-    <DashboardPageShell
+    <Page
       title="Transactions"
-      description="Add entries and attach a receipt image from your computer (stored in this browser session only)."
+      actions={
+        <>
+          <Button variant="outline" asChild>
+            <a href={`/api/transactions/export${query(active)}`} download>
+              <Download aria-hidden /> Export
+            </a>
+          </Button>
+          <Button variant="outline" disabled={!ready} onClick={() => setImporting(true)}>
+            <Upload aria-hidden /> Import CSV
+          </Button>
+          <Button disabled={!ready} onClick={() => setEditing("new")}>
+            <Plus aria-hidden /> Add transaction
+          </Button>
+        </>
+      }
     >
-      <div className="mb-4 flex justify-end">
-        <Button onClick={() => setOpen(true)}>
-          <Plus className="mr-2 size-4" />
-          Add transaction
-        </Button>
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative w-full sm:w-64">
+          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+          <Input
+            type="search"
+            aria-label="Search payee or notes"
+            placeholder="Search payee or notes"
+            className="bg-card pl-9"
+            value={filters.q}
+            onChange={(e) => set({ q: e.target.value })}
+          />
+        </div>
+        <Choice aria-label="Account" className="w-44" value={filters.account} onChange={(account) => set({ account })} options={[{ value: "all", label: "All accounts" }, ...accountOptions]} />
+        <Choice
+          aria-label="Category"
+          className="w-44"
+          value={filters.category}
+          onChange={(category) => set({ category })}
+          options={[{ value: "all", label: "All categories" }, { value: "none", label: "Uncategorized" }, ...named(categories.data)]}
+        />
+        <Choice
+          aria-label="Direction"
+          className="w-36"
+          value={filters.kind}
+          onChange={(kind) => set({ kind })}
+          options={[
+            { value: "all", label: "In and out" },
+            { value: "in", label: "Money in" },
+            { value: "out", label: "Money out" },
+          ]}
+        />
+        <Input type="date" aria-label="From date" className="w-auto bg-card" value={filters.start} onChange={(e) => set({ start: e.target.value })} />
+        <Input type="date" aria-label="To date" className="w-auto bg-card" value={filters.end} onChange={(e) => set({ end: e.target.value })} />
+        {Object.keys(active).length ? (
+          <Button variant="ghost" size="sm" onClick={() => set({ q: "", account: "all", category: "all", kind: "all", start: "", end: "" })}>
+            Clear
+          </Button>
+        ) : null}
       </div>
 
-      <Card className="border border-slate-200/80 shadow-sm">
-        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
-          <CardTitle className="text-base font-medium">All transactions</CardTitle>
-        </CardHeader>
-        <CardContent className="pt-0">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Date</TableHead>
-                <TableHead>Payee</TableHead>
-                <TableHead>Category</TableHead>
-                <TableHead className="w-[100px]">Receipt</TableHead>
-                <TableHead className="text-right">Amount</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.map((r) => (
-                <TableRow key={r.id}>
-                  <TableCell className="whitespace-nowrap text-muted-foreground">
-                    {format(r.date, "MMM d, yyyy")}
-                  </TableCell>
-                  <TableCell className="font-medium">{r.payee}</TableCell>
-                  <TableCell>
-                    <Badge variant="secondary">{r.category}</Badge>
-                  </TableCell>
-                  <TableCell>
-                    {r.receiptUrl ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={r.receiptUrl}
-                        alt=""
-                        className="h-10 w-10 rounded-md border object-cover"
-                      />
-                    ) : (
-                      <span className="inline-flex size-10 items-center justify-center rounded-md border border-dashed bg-slate-50 text-muted-foreground">
-                        <ImageIcon className="size-4" />
-                      </span>
-                    )}
-                  </TableCell>
-                  <TableCell
-                    className={`text-right tabular-nums font-medium ${
-                      r.amount >= 0 ? "text-emerald-700" : "text-slate-900"
-                    }`}
-                  >
-                    {r.amount >= 0 ? "+" : ""}
-                    {formatCurrencyDetailed(r.amount)}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
-
-      <Dialog open={open} onOpenChange={handleOpenChange}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Add transaction</DialogTitle>
-            <DialogDescription>
-              Enter details and optionally attach a receipt photo from your device.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="grid gap-4 py-2">
-            <div className="space-y-2">
-              <Label htmlFor={`${formId}-date`}>Date</Label>
-              <Input
-                id={`${formId}-date`}
-                type="date"
-                value={dateStr}
-                onChange={(e) => setDateStr(e.target.value)}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor={`${formId}-payee`}>Payee</Label>
-              <Input
-                id={`${formId}-payee`}
-                value={payee}
-                onChange={(e) => setPayee(e.target.value)}
-                placeholder="Merchant or description"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label>Category</Label>
-              <Select value={category} onValueChange={setCategory}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {CATEGORY_OPTIONS.map((c) => (
-                    <SelectItem key={c} value={c}>
-                      {c}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor={`${formId}-amount`}>Amount</Label>
-              <Input
-                id={`${formId}-amount`}
-                inputMode="decimal"
-                value={amountStr}
-                onChange={(e) => setAmountStr(e.target.value)}
-                placeholder="-42.50 or 1000"
-              />
-              <p className="text-xs text-muted-foreground">
-                Use a negative number for money out, positive for money in.
-              </p>
-            </div>
-
-            <div className="space-y-2">
-              <Label>Receipt image</Label>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                className="sr-only"
-                onChange={onPickFile}
-              />
-              <div className="flex flex-wrap items-center gap-3">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  <Upload className="mr-2 size-4" />
-                  Upload from computer
-                </Button>
-                {receiptPreview ? (
-                  <Button type="button" variant="ghost" size="sm" onClick={revokePreview}>
-                    Remove image
-                  </Button>
-                ) : null}
+      <Loaded query={rows} skeleton="h-[36rem]">
+        {(data) => {
+          if (!data.count) {
+            return (
+              <Empty
+                title={Object.keys(active).length ? "No matching transactions" : "No transactions yet"}
+                action={noAccounts || Object.keys(active).length ? null : <Button onClick={() => setEditing("new")}>Add transaction</Button>}
+              >
+                {noAccounts ? "Add an account first, then record what goes in and out of it." : Object.keys(active).length ? "Try fewer filters." : "Add one by hand or import a CSV from your bank."}
+              </Empty>
+            );
+          }
+          const pages = Math.ceil(data.count / PAGE_SIZE);
+          const all = data.results.every((t) => selected.has(t.id));
+          return (
+            <Panel className="p-0">
+              <div className="flex min-h-14 flex-wrap items-center justify-between gap-3 border-b px-4 py-2 text-sm">
+                {selected.size ? (
+                  <>
+                    <span className="font-medium">{selected.size} selected</span>
+                    <Button variant="outline" size="sm" onClick={() => setRemoving([...selected])}>
+                      <Trash2 aria-hidden /> Delete
+                    </Button>
+                  </>
+                ) : (
+                  <p className="text-muted-foreground">
+                    {data.count.toLocaleString()} transactions ·{" "}
+                    <span className="font-medium tabular-nums text-foreground">{money.exact(data.money_in)}</span> in ·{" "}
+                    <span className="font-medium tabular-nums text-foreground">{money.exact(data.money_out)}</span> out
+                  </p>
+                )}
               </div>
-              {receiptPreview ? (
-                <div className="relative mt-2 overflow-hidden rounded-md border bg-slate-50">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={receiptPreview}
-                    alt="Receipt preview"
-                    className="max-h-40 w-full object-contain"
-                  />
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="w-10 pl-4">
+                      <Checkbox
+                        aria-label="Select all on this page"
+                        checked={all}
+                        onCheckedChange={(on) => setSelected(on === true ? new Set(data.results.map((t) => t.id)) : new Set())}
+                      />
+                    </TableHead>
+                    <TableHead className="hidden md:table-cell">Date</TableHead>
+                    <TableHead>Payee</TableHead>
+                    <TableHead className="hidden md:table-cell">Category</TableHead>
+                    <TableHead className="hidden md:table-cell">Account</TableHead>
+                    <TableHead className="text-right">Amount</TableHead>
+                    <TableHead className="w-0 pr-4">
+                      <span className="sr-only">Actions</span>
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {data.results.map((t) => (
+                    <TableRow key={t.id} data-state={selected.has(t.id) ? "selected" : undefined}>
+                      <TableCell className="pl-4">
+                        <Checkbox
+                          aria-label={`Select ${t.payee}, ${day(t.date)}`}
+                          checked={selected.has(t.id)}
+                          onCheckedChange={(on) =>
+                            setSelected((s) => {
+                              const next = new Set(s);
+                              if (on === true) next.add(t.id);
+                              else next.delete(t.id);
+                              return next;
+                            })
+                          }
+                        />
+                      </TableCell>
+                      <TableCell className="hidden whitespace-nowrap text-muted-foreground md:table-cell">{day(t.date, "MMM d, yyyy")}</TableCell>
+                      <TableCell>
+                        <p className="font-medium">{t.payee}</p>
+                        <p className="text-xs text-muted-foreground md:hidden">
+                          {day(t.date)} · {t.is_transfer ? "Transfer" : (t.category_name ?? "Uncategorized")}
+                        </p>
+                        {t.notes ? <p className="text-xs text-muted-foreground">{t.notes}</p> : null}
+                      </TableCell>
+                      <TableCell className="hidden md:table-cell">
+                        {t.is_transfer ? <Tag tone="info">Transfer</Tag> : t.category_name ? <Tag>{t.category_name}</Tag> : <span className="text-muted-foreground">None</span>}
+                      </TableCell>
+                      <TableCell className="hidden whitespace-nowrap text-muted-foreground md:table-cell">{t.account_name}</TableCell>
+                      <TableCell className={cn("whitespace-nowrap text-right font-medium tabular-nums", t.amount > 0 && !t.is_transfer && "text-success")}>
+                        {money.signed(t.amount)}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap pr-3 text-right">
+                        {t.has_receipt ? (
+                          <Button variant="ghost" size="icon" aria-label={`Receipt for ${t.payee}`} onClick={() => setReceipt(t)}>
+                            <Paperclip aria-hidden />
+                          </Button>
+                        ) : null}
+                        <Button variant="ghost" size="icon" aria-label={`Edit ${t.payee}`} onClick={() => setEditing(t)}>
+                          <Pencil aria-hidden />
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+              {pages > 1 ? (
+                <div className="flex items-center justify-end gap-2 border-t px-4 py-2.5 text-sm text-muted-foreground">
+                  Page {page} of {pages}
+                  <Button variant="outline" size="icon" aria-label="Previous page" disabled={page === 1} onClick={() => (setPage(page - 1), setSelected(new Set()))}>
+                    <ChevronLeft aria-hidden />
+                  </Button>
+                  <Button variant="outline" size="icon" aria-label="Next page" disabled={page >= pages} onClick={() => (setPage(page + 1), setSelected(new Set()))}>
+                    <ChevronRight aria-hidden />
+                  </Button>
                 </div>
-              ) : (
-                <p className="text-xs text-muted-foreground">PNG, JPG, or WebP from your PC.</p>
-              )}
-            </div>
-          </div>
+              ) : null}
+            </Panel>
+          );
+        }}
+      </Loaded>
 
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => handleOpenChange(false)}>
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              onClick={addTransaction}
-              disabled={!payee.trim() || amountStr.trim() === ""}
-            >
-              Save transaction
-            </Button>
-          </DialogFooter>
+      <TransactionDialog
+        target={editing}
+        onClose={() => setEditing(null)}
+        onDelete={(id) => {
+          setEditing(null);
+          setRemoving([id]);
+        }}
+        accounts={accounts.data ?? []}
+        categories={categories.data ?? []}
+      />
+      <ImportDialog open={importing} onClose={() => setImporting(false)} accounts={accountOptions} />
+      <ConfirmDialog
+        open={removing !== null}
+        title={removing?.length === 1 ? "Delete this transaction?" : `Delete ${removing?.length} transactions?`}
+        action="Delete"
+        busy={remove.isPending}
+        onConfirm={() => remove.mutate(removing!)}
+        onClose={() => setRemoving(null)}
+      >
+        Balances and reports will update. You can&apos;t undo this.
+      </ConfirmDialog>
+      <Dialog open={receipt !== null} onOpenChange={(on) => !on && setReceipt(null)}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogTitle>{receipt?.payee}</DialogTitle>
+          <DialogDescription>{receipt ? `${day(receipt.date, "MMMM d, yyyy")} · ${money.exact(Math.abs(receipt.amount))}` : ""}</DialogDescription>
+          {receipt ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={`/api/transactions/${receipt.id}/receipt`} alt={`Receipt from ${receipt.payee}`} className="max-h-[70dvh] w-full rounded-md border object-contain" />
+          ) : null}
         </DialogContent>
       </Dialog>
-    </DashboardPageShell>
+    </Page>
   );
+}
+
+function named(rows: { id: number; name: string }[] | undefined): Option[] {
+  return (rows ?? []).map((r) => ({ value: String(r.id), label: r.name }));
 }

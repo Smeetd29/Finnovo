@@ -1,704 +1,328 @@
 "use client";
 
+import { Plus, Sparkles, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
-import {
-  AlertTriangle,
-  ArrowDownRight,
-  ArrowUpRight,
-  CalendarClock,
-  CheckCircle2,
-  DollarSign,
-  Flag,
-  LineChart as LineChartIcon,
-  Receipt,
-  TrendingDown,
-  TrendingUp,
-  Users,
-} from "lucide-react";
-import {
-  CartesianGrid,
-  Line,
-  LineChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
 
-import { Badge } from "@/components/ui/badge";
+import { Choice, ConfirmDialog, RecordDialog } from "@/components/app/form";
+import { Loaded, Page, Panel, Stat, StatRow, Tag } from "@/components/app/page";
+import { CashRibbon } from "@/components/charts/charts";
+import { useAsk } from "@/components/chat/ask";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Table, TableBody, TableCell, TableHead, TableRow } from "@/components/ui/table";
-import { formatCurrency } from "@/lib/utils";
-import { getCashFlowTimeMachineDemo, type CashFlowDemoPoint, type CashFlowTimeMachineDemo } from "@/lib/cash-flow-time-machine-demo";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { api } from "@/lib/api";
+import { day, isoDay } from "@/lib/dates";
+import { useApi, useChange, useMoney } from "@/lib/hooks";
+import type { Account, Forecast, Lever } from "@/lib/types";
+import { useForecast } from "@/lib/use-forecast";
+import { cn } from "@/lib/utils";
 
-type ChartSeriesMode = "predicted_only" | "actual_vs_predicted";
-type TimeViewMode = "weekly" | "monthly";
+type Kind = "invoices" | "bills";
 
-function getTickDays(viewMode: TimeViewMode) {
-  // Recharts expects numeric x values.
-  if (viewMode === "monthly") return [15, 30, 45];
-  return [7, 14, 21, 28, 35, 42];
-}
-
-function riskBadgeForDay(point: CashFlowDemoPoint, startingCash: number, shortageThreshold: number) {
-  if (point.predictedBalance <= shortageThreshold) {
-    return <Badge variant="destructive">Shortage risk: HIGH</Badge>;
-  }
-  if (point.predictedBalance <= startingCash * 0.9) {
-    return <Badge variant="secondary">Shortage risk: MEDIUM</Badge>;
-  }
-  return <Badge variant="outline">Shortage risk: LOW</Badge>;
-}
-
-function formatDelta(delta: number) {
-  const abs = Math.abs(delta);
-  if (delta === 0) return formatCurrency(0);
-  return `${delta > 0 ? "+" : "-"}${formatCurrency(abs)}`;
-}
-
-function buildCashFlowTooltipLabel(point: CashFlowDemoPoint, timeView: TimeViewMode) {
-  if (timeView === "monthly") {
-    const bucket =
-      point.day <= 15 ? "Mid-month" : point.day <= 30 ? "Month 1" : point.day <= 45 ? "Month 2" : "Forecast";
-    return `Day ${point.day} (${bucket})`;
-  }
-  return `Day ${point.day} (Week view)`;
-}
-
-function sum<T>(arr: T[], fn: (x: T) => number) {
-  return arr.reduce((acc, x) => acc + fn(x), 0);
-}
-
-export default function CashFlowTimeMachinePage() {
-  const demo: CashFlowTimeMachineDemo = useMemo(() => getCashFlowTimeMachineDemo(), []);
-
-  const [chartSeriesMode, setChartSeriesMode] = useState<ChartSeriesMode>("actual_vs_predicted");
-  const [timeView, setTimeView] = useState<TimeViewMode>("weekly");
-  const [selectedDay, setSelectedDay] = useState<number>(12);
-
-  const selectedPoint = demo.daily[selectedDay - 1]!;
-  const prevPoint = selectedDay > 1 ? demo.daily[selectedDay - 2]! : null;
-  const netDelta = prevPoint ? selectedPoint.predictedBalance - prevPoint.predictedBalance : selectedPoint.predictedBalance - demo.startingCash;
-
-  const shortageDay = useMemo(() => {
-    const p = demo.daily.find((d) => d.isShortageZone);
-    return p?.day ?? null;
-  }, [demo.daily]);
-
-  const nextWeekWindow = useMemo(() => {
-    const start = 7; // next 7 days: Day 8..14 in a 1-indexed scheme
-    const end = 14;
-    const within = demo.daily.filter((d) => d.day >= start + 1 && d.day <= end);
-    return within;
-  }, [demo.daily]);
-
-  const vendorSpike = useMemo(() => {
-    const withOut = nextWeekWindow.slice();
-    withOut.sort((a, b) => b.outgoingPayables - a.outgoingPayables);
-    const spike = withOut[0];
-    if (!spike) return null;
-    const items = demo.payables.filter((p) => p.dueDay === spike.day);
-    const topCategory = items.sort((a, b) => b.amountDue - a.amountDue)[0]?.category ?? "Vendor Payments";
-    return { day: spike.day, amount: spike.outgoingPayables, topCategory, items };
-  }, [demo.payables, nextWeekWindow]);
-
-  const lateCustomers = useMemo(() => {
-    const sorted = demo.receivables.slice().sort((a, b) => b.probabilityLatePct - a.probabilityLatePct);
-    return sorted;
-  }, [demo.receivables]);
-
-  const riskyReceivables = useMemo(() => lateCustomers.filter((c) => c.probabilityLatePct >= 60).slice(0, 2), [lateCustomers]);
-
-  const payablesWindowForForecast = useMemo(() => {
-    const endDay = 21;
-    return demo.payables.filter((p) => p.dueDay >= 1 && p.dueDay <= endDay);
-  }, [demo.payables]);
-
-  const payablesByCategory = useMemo(() => {
-    const map = new Map<string, { category: string; total: number; maxDue: number; maxDueDay: number }>();
-    for (const p of payablesWindowForForecast) {
-      const existing = map.get(p.category) ?? { category: p.category, total: 0, maxDue: 0, maxDueDay: p.dueDay };
-      existing.total += p.amountDue;
-      if (p.amountDue > existing.maxDue) {
-        existing.maxDue = p.amountDue;
-        existing.maxDueDay = p.dueDay;
-      }
-      map.set(p.category, existing);
-    }
-    return Array.from(map.values()).sort((a, b) => b.total - a.total);
-  }, [payablesWindowForForecast]);
-
-  const discretionaryThisWeek = useMemo(() => {
-    // "This week" => Days 1..7
-    const items = demo.payables.filter((p) => p.category === "Marketing" && p.dueDay >= 1 && p.dueDay <= 7);
-    return sum(items, (x) => x.amountDue);
-  }, [demo.payables]);
-
-  const suggestions = useMemo(() => {
-    const actions: Array<{
-      id: string;
-      label: string;
-      detail: string;
-      impactText: string;
-      tone: "high" | "medium" | "low";
-    }> = [];
-
-    if (riskyReceivables[0]) {
-      const c = riskyReceivables[0];
-      const impact = Math.round(c.amountDue * 0.4);
-      actions.push({
-        id: "follow-up-customer",
-        label: `Follow up with ${c.name}`,
-        detail: `They have a ${c.probabilityLatePct}% late-payment probability (expected delay: ${c.expectedDelayDays} days).`,
-        impactText: `Estimated liquidity: +${formatCurrency(impact)}`,
-        tone: "high",
-      });
-    }
-
-    if (vendorSpike) {
-      actions.push({
-        id: "delay-vendor-payment",
-        label: "Delay vendor payment by 3 days",
-        detail: `A payments spike is forecast around Day ${vendorSpike.day} (${vendorSpike.topCategory}).`,
-        impactText: `Estimated liquidity: +${formatCurrency(vendorSpike.amount)}`,
-        tone: "medium",
-      });
-    }
-
-    if (discretionaryThisWeek > 0) {
-      actions.push({
-        id: "reduce-discretionary",
-        label: "Reduce discretionary expenses this week",
-        detail: `Marketing/Discretionary costs are due soon (Day 1..7).`,
-        impactText: `Estimated liquidity: +${formatCurrency(discretionaryThisWeek)}`,
-        tone: "medium",
-      });
-    }
-
-    // Ensure we always return something.
-    if (actions.length === 0) {
-      actions.push({
-        id: "set-reminders",
-        label: "Set payment reminders",
-        detail: "Start early to prevent small delays from becoming cash shortages.",
-        impactText: "Estimated liquidity: +₹ (demo)",
-        tone: "low",
-      });
-    }
-
-    return actions.slice(0, 3);
-  }, [discretionaryThisWeek, riskyReceivables, vendorSpike]);
-
-  const [doneIds, setDoneIds] = useState<Record<string, boolean>>({});
-
-  const smartInsights = useMemo(() => {
-    const parts: string[] = [];
-
-    if (shortageDay) {
-      parts.push(`Cash shortage is expected around Day ${shortageDay}.`);
-    } else {
-      parts.push("Cash flow looks stable across the next 45 days.");
-    }
-
-    if (riskyReceivables[0]) {
-      const c = riskyReceivables[0];
-      parts.push(`Delayed receivables from ${c.name} are pulling cash down (late probability ${c.probabilityLatePct}%).`);
-    }
-
-    if (vendorSpike) {
-      parts.push(`A vendor/expense spike appears near Day ${vendorSpike.day} (${vendorSpike.topCategory}).`);
-    }
-
-    return parts;
-  }, [riskyReceivables, shortageDay, vendorSpike]);
-
-  const predictedBalanceDay45 = demo.daily[44]!.predictedBalance;
-  const lowestPoint = useMemo(() => {
-    return demo.daily.slice().sort((a, b) => a.predictedBalance - b.predictedBalance)[0]!;
-  }, [demo.daily]);
-
-  const tickDays = getTickDays(timeView);
+export default function ForecastPage() {
+  const money = useMoney();
+  const { open } = useAsk();
+  const [days, setDays] = useState("45");
+  const [active, setActive] = useState<Record<string, Lever>>({});
+  const levers = useMemo(() => Object.values(active), [active]);
+  const forecast = useForecast(Number(days), levers);
 
   return (
-    <div className="max-w-screen-2xl mx-auto w-full pb-10 pt-6 space-y-6">
-      <div className="space-y-2">
-        <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2 text-white/90">
-              <LineChartIcon className="size-5" />
-              <h1 className="text-2xl lg:text-3xl font-semibold">Cash Flow Time Machine</h1>
-            </div>
-            <p className="text-sm lg:text-base text-muted-foreground">
-              See your business finances 45 days into the future
-            </p>
-            <p className="text-xs lg:text-sm text-muted-foreground max-w-2xl">
-              Dummy prediction engine (no API keys). We estimate incoming receivables, upcoming bills,
-              and show risk alerts + actions in plain language.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Badge variant="secondary">Day 45: {formatCurrency(predictedBalanceDay45)}</Badge>
-            <Badge variant={lowestPoint.day <= (shortageDay ?? 12) ? "destructive" : "outline"}>
-              Lowest: Day {lowestPoint.day} {formatCurrency(lowestPoint.predictedBalance)}
-            </Badge>
-            <Badge variant="outline">Confidence: {demo.confidence}</Badge>
-          </div>
-        </div>
-      </div>
+    <Page
+      title="Cash forecast"
+      description="Your balance carried forward by open invoices, unpaid bills, repeating payments and everyday spending."
+      actions={
+        <>
+          <Choice
+            aria-label="How far ahead"
+            value={days}
+            onChange={setDays}
+            className="w-36"
+            options={["30", "45", "90", "180"].map((d) => ({ value: d, label: `Next ${d} days` }))}
+          />
+          <Button variant="outline" onClick={() => open("Walk me through my cash forecast. When is it tightest, and what should I do first?")}>
+            <Sparkles aria-hidden /> Explain it
+          </Button>
+        </>
+      }
+    >
+      <Loaded query={forecast} skeleton="h-[40rem]">
+        {(f) => (
+          <div className="space-y-6">
+            <StatRow>
+              <Stat label="Cash today" value={money.whole(f.starting_cash)} />
+              <Stat label="Lowest point" value={<span className={cn(f.lowest.balance < f.threshold && "text-critical")}>{money.whole(f.lowest.balance)}</span>}>
+                <p className="text-xs text-muted-foreground">
+                  {day(f.lowest.date, "EEE, MMM d")}
+                  {f.scenario ? ` · ${money.whole(f.scenario.lowest.balance)} with changes` : ""}
+                </p>
+              </Stat>
+              <Stat label={`In ${f.days} days`} value={money.whole(f.ending_balance)}>
+                {f.scenario ? <p className="text-xs text-muted-foreground">{money.whole(f.scenario.ending_balance)} with changes</p> : null}
+              </Stat>
+              <Stat label="Everyday spending" value={money.whole(f.daily_spending)}>
+                <p className="text-xs text-muted-foreground">Per day, not counting repeating payments</p>
+              </Stat>
+            </StatRow>
 
-      {/* Main chart + right panels */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2">
-          <Card className="border-none drop-shadow-sm">
-            <CardHeader className="gap-y-2 lg:flex-row lg:items-start lg:justify-between">
-              <div className="space-y-1">
-                <CardTitle className="text-xl">Future cash flow (predicted)</CardTitle>
-                <div className="text-sm text-muted-foreground">
-                  Dips (red) and peaks (green). Use slider below to inspect any day.
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="w-full sm:w-[240px]">
-                  <Select value={chartSeriesMode} onValueChange={(v) => setChartSeriesMode(v as ChartSeriesMode)}>
-                    <SelectTrigger className="h-9 rounded-md px-3">
-                      <SelectValue placeholder="Actual vs predicted" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="predicted_only">Predicted only</SelectItem>
-                      <SelectItem value="actual_vs_predicted">Actual vs predicted</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="w-full sm:w-[200px]">
-                  <Select value={timeView} onValueChange={(v) => setTimeView(v as TimeViewMode)}>
-                    <SelectTrigger className="h-9 rounded-md px-3">
-                      <SelectValue placeholder="Weekly / monthly" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="weekly">Weekly view</SelectItem>
-                      <SelectItem value="monthly">Monthly view</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-            </CardHeader>
-
-            <CardContent>
-              <div className="mb-3 flex flex-wrap gap-2 items-center">
-                <Badge variant="destructive" className="bg-red-500/15 text-red-500 border-red-500/20">
-                  Dips: shortage zone
-                </Badge>
-                <Badge variant="outline" className="text-emerald-400 border-emerald-400/30 bg-emerald-400/10">
-                  Peaks: surplus zone
-                </Badge>
-                <Badge variant="secondary">Selected day: Day {selectedDay}</Badge>
-              </div>
-
-              <div className="h-[360px]">
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={demo.daily} margin={{ top: 10, right: 12, left: -10, bottom: 10 }}>
-                    <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis
-                      dataKey="day"
-                      ticks={tickDays}
-                      tickFormatter={(v) => {
-                        if (timeView === "monthly") return `D${v}`;
-                        return `W${Math.ceil(v / 7)}`;
-                      }}
-                      tick={{ fontSize: 11 }}
-                      allowDecimals={false}
-                      domain={[1, 45]}
-                    />
-                    <YAxis tickFormatter={(v) => formatCurrency(v)} width={80} />
-                    <Tooltip
-                      content={({ active, payload }) => {
-                        if (!active || !payload || payload.length === 0) return null;
-                        const p = payload[0]!.payload as CashFlowDemoPoint;
-                        const label = buildCashFlowTooltipLabel(p, timeView);
-                        return (
-                          <div className="rounded-md border bg-background p-3 shadow-sm">
-                            <div className="font-medium">{label}</div>
-                            <div className="text-sm text-muted-foreground">
-                              Predicted: {formatCurrency(p.predictedBalance)}
-                            </div>
-                            {chartSeriesMode === "actual_vs_predicted" ? (
-                              <div className="text-sm text-muted-foreground">
-                                Actual: {formatCurrency(p.actualBalance)}
-                              </div>
-                            ) : null}
-                            <div className="text-xs text-muted-foreground mt-1">
-                              Incoming: {formatCurrency(p.incomingReceivables)} • Outgoing: {formatCurrency(p.outgoingPayables)}
-                            </div>
-                          </div>
-                        );
-                      }}
-                    />
-                    <Line
-                      type="monotone"
-                      dataKey="predictedBalance"
-                      stroke="#3d82f6"
-                      strokeWidth={2.3}
-                      dot={(props: any) => {
-                        const p = props.payload as CashFlowDemoPoint;
-                        const isSelected = p.day === selectedDay;
-                        const fill = p.isShortageZone
-                          ? "#ef4444"
-                          : p.isSurplusZone
-                            ? "#22c55e"
-                            : "#3d82f6";
-                        const r = isSelected ? 6 : p.isShortageZone || p.isSurplusZone ? 4.2 : 3.2;
-                        return (
-                          <circle
-                            cx={props.cx}
-                            cy={props.cy}
-                            r={r}
-                            fill={fill}
-                            stroke={isSelected ? "#ffffff" : "none"}
-                            strokeWidth={isSelected ? 2 : 0}
+            <div className="grid gap-6 xl:grid-cols-[minmax(0,1.9fr)_minmax(19rem,1fr)]">
+              <Timeline forecast={f} />
+              <Panel title="What if you…" description="Tick changes to see their combined effect.">
+                {f.suggestions.length ? (
+                  <ul className="space-y-1">
+                    {f.suggestions.map((s) => (
+                      <li key={s.key}>
+                        <label className="-mx-2 flex cursor-pointer items-start gap-3 rounded-md p-2 transition-colors hover:bg-muted">
+                          <Checkbox
+                            className="mt-0.5"
+                            checked={s.key in active}
+                            onCheckedChange={(on) =>
+                              setActive((all) => {
+                                const { [s.key]: _, ...rest } = all;
+                                return on === true ? { ...rest, [s.key]: s.lever } : rest;
+                              })
+                            }
                           />
-                        );
-                      }}
-                      activeDot={false}
-                    />
-                    {chartSeriesMode === "actual_vs_predicted" ? (
-                      <Line
-                        type="monotone"
-                        dataKey="actualBalance"
-                        stroke="#94a3b8"
-                        strokeWidth={1.6}
-                        dot={false}
-                      />
-                    ) : null}
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-
-        <div className="lg:col-span-1 space-y-6">
-          {/* Risk Alerts */}
-          <Card className="border-none shadow-none">
-            <CardHeader className="pb-3">
-              <CardTitle className="text-lg flex items-center gap-2">
-                <AlertTriangle className="size-4" />
-                Risk alerts
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              {shortageDay ? (
-                <div className="rounded-md border p-3 bg-red-500/10">
-                  <Badge
-                    variant="destructive"
-                    className="bg-red-500/10 text-red-500 border-red-500/20"
-                  >
-                    Cash shortage expected in {shortageDay} days
-                  </Badge>
-                  <div className="text-xs text-muted-foreground mt-2">
-                    Lowest balance: Day {lowestPoint.day}. Inspect details using the timeline slider.
-                  </div>
-                </div>
-              ) : (
-                <div className="rounded-md border p-3">
-                  <Badge variant="secondary">No shortage expected</Badge>
-                  <div className="text-xs text-muted-foreground mt-2">Dummy confidence indicates stable cashflow.</div>
-                </div>
-              )}
-
-              {vendorSpike ? (
-                <div className="rounded-md border p-3 bg-yellow-500/10">
-                  <Badge
-                    variant="secondary"
-                    className="bg-yellow-500/15 text-yellow-600 border-yellow-500/25"
-                  >
-                    Vendor payments spike next week (Day {vendorSpike.day})
-                  </Badge>
-                  <div className="text-xs text-muted-foreground mt-2">
-                    Biggest outflow in Days {8}–{14}. Category focus: {vendorSpike.topCategory}.
-                  </div>
-                </div>
-              ) : null}
-
-              {riskyReceivables.length > 0 ? (
-                <div className="rounded-md border p-3">
-                  <Badge variant="outline" className="text-amber-500 border-amber-500/30 bg-amber-500/10">
-                    Late payments likely: {riskyReceivables.map((c) => c.name).join(", ")}
-                  </Badge>
-                  <div className="text-xs text-muted-foreground mt-2">
-                    These customers have a late probability &gt;= 60% in this demo.
-                  </div>
-                </div>
-              ) : (
-                <div className="rounded-md border p-3">
-                  <Badge variant="outline">Receivables on track</Badge>
-                  <div className="text-xs text-muted-foreground mt-2">No high-risk customers flagged.</div>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-
-          {/* Smart insights */}
-          <Card className="border-none shadow-none">
-            <CardHeader className="pb-3">
-              <CardTitle className="text-lg flex items-center gap-2">
-                <Flag className="size-4" />
-                Smart insights
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <div className="rounded-md border bg-slate-50 dark:bg-slate-900/30 p-3 text-sm">
-                <div className="flex items-start gap-2">
-                  <CalendarClock className="size-4 text-muted-foreground mt-0.5" />
-                  <div className="space-y-1">
-                    {smartInsights.map((s, idx) => (
-                      <p key={idx} className="text-muted-foreground leading-relaxed">
-                        {s}
-                      </p>
+                          <span className="min-w-0 space-y-0.5 text-sm">
+                            <span className="block font-medium">{s.title}</span>
+                            <span className="block text-muted-foreground">{s.detail}</span>
+                            <span className="block text-success">Lifts the low point by {money.whole(s.raises_low_by)}</span>
+                          </span>
+                        </label>
+                      </li>
                     ))}
-                  </div>
-                </div>
-              </div>
-              <div className="text-xs text-muted-foreground">
-                This is heuristic demo logic (no ML model). Replace with real predictions later.
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-      </div>
-
-      {/* Receivables + Payables */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <Card className="border-none shadow-none">
-          <CardHeader className="pb-3">
-            <CardTitle className="text-lg flex items-center gap-2">
-              <Users className="size-4" />
-              Receivables intelligence
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="pt-0">
-            <Table>
-              <TableHead>
-                <TableRow>
-                  <TableCell>Customer</TableCell>
-                  <TableCell>Late probability</TableCell>
-                  <TableCell>Expected delay</TableCell>
-                  <TableCell>Expected receive</TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {lateCustomers.map((c) => {
-                  const isRisky = c.probabilityLatePct >= 60;
-                  return (
-                    <TableRow key={c.id} className={isRisky ? "bg-red-500/5" : undefined}>
-                      <TableCell className="font-medium">
-                        <div className="flex items-center gap-2">
-                          {isRisky ? <TrendingDown className="size-4 text-red-500" /> : <CheckCircle2 className="size-4 text-emerald-500" />}
-                          {c.name}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <Badge
-                          variant={isRisky ? "destructive" : "outline"}
-                          className={isRisky ? "bg-red-500/10 text-red-500 border-red-500/20" : undefined}
-                        >
-                          {c.probabilityLatePct}%
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="text-muted-foreground">{c.expectedDelayDays} days</TableCell>
-                      <TableCell className="text-muted-foreground">Day {c.expectedReceiveDay}</TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-
-            <div className="mt-3 text-xs text-muted-foreground">
-              Risk highlights are computed from dummy delay probabilities.
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="border-none shadow-none">
-          <CardHeader className="pb-3">
-            <CardTitle className="text-lg flex items-center gap-2">
-              <Receipt className="size-4" />
-              Payables forecast
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="pt-0 space-y-3">
-            <div className="text-sm text-muted-foreground">
-              Upcoming bills in the next 21 days (dummy schedule). Spikes show the biggest single due item.
-            </div>
-            <div className="space-y-2">
-              {payablesByCategory.map((row) => {
-                const max = payablesByCategory[0]?.total ?? 1;
-                const pct = Math.round((row.total / max) * 100);
-                const isSpike = vendorSpike?.topCategory === row.category || row.maxDueDay === vendorSpike?.day;
-                return (
-                  <div key={row.category} className="rounded-md border p-3">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <span className="font-medium">{row.category}</span>
-                          {isSpike ? (
-                            <Badge variant="secondary" className="bg-yellow-500/15 text-yellow-600 border-yellow-500/25">
-                              Spike
-                            </Badge>
-                          ) : (
-                            <Badge variant="outline">Steady</Badge>
-                          )}
-                        </div>
-                        <div className="text-xs text-muted-foreground">
-                          Max due: Day {row.maxDueDay} ({formatCurrency(row.maxDue)})
-                        </div>
-                      </div>
-                      <div className="text-right">
-                        <div className="text-sm font-semibold">{formatCurrency(row.total)}</div>
-                        <div className="text-xs text-muted-foreground">{pct}% of max</div>
-                      </div>
-                    </div>
-                    <div className="mt-2 h-2 rounded-full bg-muted overflow-hidden">
-                      <div
-                        className="h-full bg-blue-500/70"
-                        style={{ width: `${clampPct(pct)}%` }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Actions + Timeline slider */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <Card className="border-none shadow-none">
-          <CardHeader className="pb-3">
-            <CardTitle className="text-lg flex items-center gap-2">
-              <DollarSign className="size-4" />
-              Action suggestions
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="pt-0 space-y-3">
-            {suggestions.map((a) => {
-              const checked = !!doneIds[a.id];
-              const tone =
-                a.tone === "high"
-                  ? "bg-red-500/10 text-red-500 border-red-500/20"
-                  : a.tone === "medium"
-                    ? "bg-yellow-500/15 text-yellow-600 border-yellow-500/25"
-                    : "bg-emerald-500/10 text-emerald-600 border-emerald-500/20";
-
-              return (
-                <div key={a.id} className="rounded-md border p-3">
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <Checkbox
-                          checked={checked}
-                          onCheckedChange={(v) => {
-                            setDoneIds((prev) => ({ ...prev, [a.id]: !!v }));
-                          }}
-                          aria-label={`Mark done: ${a.label}`}
-                        />
-                        <div className={checked ? "line-through text-muted-foreground" : ""}>
-                          <div className="font-medium">{a.label}</div>
-                        </div>
-                      </div>
-                      <div className="text-xs text-muted-foreground">{a.detail}</div>
-                      <div className="text-xs">
-                        <Badge variant="outline" className={tone}>
-                          {a.impactText}
-                        </Badge>
-                      </div>
-                    </div>
-                    {checked ? <CheckCircle2 className="size-5 text-emerald-500" /> : null}
-                  </div>
-                </div>
-              );
-            })}
-
-            <Button
-              variant="secondary"
-              className="w-full"
-              onClick={() => setDoneIds({})}
-              type="button"
-            >
-              Reset checklist
-            </Button>
-          </CardContent>
-        </Card>
-
-        <Card className="border-none shadow-none">
-          <CardHeader className="pb-3">
-            <CardTitle className="text-lg flex items-center gap-2">
-              <CalendarClock className="size-4" />
-              Timeline slider
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="pt-0 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-              <div className="space-y-1">
-                <div className="text-sm font-medium">
-                  Day {selectedDay} / 45
-                </div>
-                <div className="text-xs text-muted-foreground">
-                  Cash on this day (predicted): <span className="font-medium">{formatCurrency(selectedPoint.predictedBalance)}</span>
-                </div>
-              </div>
-              {riskBadgeForDay(selectedPoint, demo.startingCash, demo.shortageThreshold)}
+                  </ul>
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    Nothing on your books would raise the lowest point. Add invoices and bills to see options here.
+                  </p>
+                )}
+              </Panel>
             </div>
 
-            <div className="space-y-2">
-              <input
-                type="range"
-                min={1}
-                max={45}
-                value={selectedDay}
-                onChange={(e) => setSelectedDay(parseInt(e.target.value, 10))}
-                className="w-full accent-blue-500"
-              />
-              <div className="flex items-center justify-between text-xs text-muted-foreground">
-                <span>Day 1</span>
-                <span>Day 45</span>
-              </div>
+            <div className="grid gap-6 xl:grid-cols-2">
+              <Ledger kind="invoices" forecast={f} />
+              <Ledger kind="bills" forecast={f} />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="rounded-md border p-3">
-                <div className="text-xs text-muted-foreground flex items-center gap-2">
-                  <ArrowUpRight className="size-4 text-emerald-500" />
-                  Receivables due
-                </div>
-                <div className="text-sm font-semibold mt-1">{formatCurrency(selectedPoint.incomingReceivables)}</div>
-              </div>
-              <div className="rounded-md border p-3">
-                <div className="text-xs text-muted-foreground flex items-center gap-2">
-                  <ArrowDownRight className="size-4 text-red-500" />
-                  Payables due
-                </div>
-                <div className="text-sm font-semibold mt-1">{formatCurrency(selectedPoint.outgoingPayables)}</div>
-              </div>
-              <div className="rounded-md border p-3">
-                <div className="text-xs text-muted-foreground flex items-center gap-2">
-                  {netDelta >= 0 ? <TrendingUp className="size-4 text-emerald-500" /> : <TrendingDown className="size-4 text-red-500" />}
-                  Net change vs previous day
-                </div>
-                <div className="text-sm font-semibold mt-1">{formatDelta(netDelta)}</div>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-    </div>
+            <Panel title="Repeating payments" description="Spotted from your transactions and carried forward on the same rhythm.">
+              {f.recurring.length ? (
+                <ul className="grid gap-x-8 sm:grid-cols-2 xl:grid-cols-3">
+                  {f.recurring.map((r) => (
+                    <li key={`${r.payee}${r.amount}`} className="flex items-baseline justify-between gap-4 border-b py-2.5 text-sm">
+                      <span className="min-w-0 truncate">{r.payee}</span>
+                      <span className="shrink-0 text-muted-foreground">
+                        <span className={cn("font-medium tabular-nums text-foreground", r.amount > 0 && "text-success")}>
+                          {money.signed(r.amount)}
+                        </span>{" "}
+                        {r.every}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-sm text-muted-foreground">None yet. A payee needs three regular payments to appear.</p>
+              )}
+            </Panel>
+          </div>
+        )}
+      </Loaded>
+    </Page>
   );
 }
 
-function clampPct(n: number) {
-  return Math.max(6, Math.min(100, n));
+function Timeline({ forecast: f }: { forecast: Forecast }) {
+  const money = useMoney();
+  const [index, setIndex] = useState<number | null>(null);
+  const at = Math.min(index ?? f.lowest.day - 1, f.points.length - 1);
+  const point = f.points[at];
+  return (
+    <Panel>
+      <CashRibbon
+        forecast={f}
+        height={300}
+        picked={point.date}
+        onPick={(date) => setIndex(f.points.findIndex((p) => p.date === date))}
+      />
+      <div className="mt-4 border-t pt-4">
+        <input
+          type="range"
+          min={0}
+          max={f.points.length - 1}
+          value={at}
+          onChange={(e) => setIndex(Number(e.target.value))}
+          aria-label="Day to inspect"
+          aria-valuetext={`${day(point.date, "EEEE, MMMM d")}, ${money.whole(point.balance)}`}
+          className="w-full accent-[var(--series-1)]"
+        />
+        <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 text-sm">
+          <p className="font-medium">
+            {day(point.date, "EEEE, MMM d")}{" "}
+            <span className="font-normal text-muted-foreground">
+              in {point.day} {point.day === 1 ? "day" : "days"}
+            </span>
+          </p>
+          <p>
+            <span className="font-semibold tabular-nums">{money.whole(point.balance)}</span>{" "}
+            <span className="text-muted-foreground">
+              likely {money.whole(point.low)} to {money.whole(point.high)}
+            </span>
+          </p>
+        </div>
+        <ul className="mt-2 min-h-12 space-y-1 text-sm text-muted-foreground">
+          {point.events.map((e, i) => (
+            <li key={i} className="flex justify-between gap-4">
+              <span>
+                {e.label} <span className="text-xs">({e.source})</span>
+              </span>
+              <span className="tabular-nums">{money.signed(e.amount)}</span>
+            </li>
+          ))}
+          {point.events.length ? null : <li>Everyday spending only</li>}
+        </ul>
+      </div>
+    </Panel>
+  );
 }
 
+function Ledger({ kind, forecast: f }: { kind: Kind; forecast: Forecast }) {
+  const money = useMoney();
+  const accounts = useApi<Account[]>("accounts");
+  const [adding, setAdding] = useState(false);
+  const [settling, setSettling] = useState<{ id: number; name: string; amount: number } | null>(null);
+  const [removing, setRemoving] = useState<{ id: number; name: string } | null>(null);
+  const invoices = kind === "invoices";
+  const noun = invoices ? "invoice" : "bill";
+
+  const add = useChange((v: Record<string, string>) => api.post(kind, v), {
+    success: `${invoices ? "Invoice" : "Bill"} added`,
+    quiet: true,
+    onDone: () => setAdding(false),
+  });
+  const settle = useChange(
+    (v: Record<string, string>) => api.post(`${kind}/${settling!.id}/settle`, { account: Number(v.account), paid_on: v.paid_on }),
+    { success: "Marked as paid and added to your transactions", quiet: true, onDone: () => setSettling(null) },
+  );
+  const remove = useChange((id: number) => api.delete(`${kind}/${id}`), {
+    success: "Removed",
+    onDone: () => setRemoving(null),
+  });
+
+  const rows = invoices
+    ? f.receivables.map((r) => ({ ...r, name: r.customer }))
+    : f.payables.map((p) => ({ ...p, name: p.payee }));
+  const total = rows.reduce((s, r) => s + r.amount, 0);
+
+  return (
+    <Panel
+      title={invoices ? "Money coming in" : "Bills to pay"}
+      description={`${money.whole(total)} across ${rows.length} open ${rows.length === 1 ? noun : `${noun}s`}`}
+      actions={
+        <Button variant="outline" size="sm" onClick={() => (add.reset(), setAdding(true))}>
+          <Plus aria-hidden /> Add {noun}
+        </Button>
+      }
+    >
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead className="pl-0">{invoices ? "Customer" : "Payee"}</TableHead>
+            <TableHead>Due</TableHead>
+            {invoices ? <TableHead>Likely paid</TableHead> : null}
+            <TableHead className="text-right">Amount</TableHead>
+            <TableHead className="w-0 pr-0">
+              <span className="sr-only">Actions</span>
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {rows.map((r) => (
+            <TableRow key={r.id}>
+              <TableCell className="pl-0">
+                <p className="font-medium">{r.name}</p>
+                <p className="text-xs text-muted-foreground">
+                  {"late_pct" in r
+                    ? r.paid_invoices
+                      ? `${r.late_pct}% likely late`
+                      : "No payment history yet"
+                    : r.kind}
+                </p>
+              </TableCell>
+              <TableCell className="whitespace-nowrap">
+                {r.overdue_days ? <Tag tone="critical">{r.overdue_days} days late</Tag> : day(r.due_date)}
+              </TableCell>
+              {invoices ? (
+                <TableCell className="whitespace-nowrap text-muted-foreground">
+                  {"expected_date" in r ? day(r.expected_date) : null}
+                </TableCell>
+              ) : null}
+              <TableCell className="text-right font-medium tabular-nums">{money.exact(r.amount)}</TableCell>
+              <TableCell className="whitespace-nowrap pr-0 text-right [&>*]:align-middle">
+                <Button variant="ghost" size="sm" onClick={() => (settle.reset(), setSettling(r))}>
+                  Mark paid
+                </Button>
+                <Button variant="ghost" size="icon" aria-label={`Remove ${r.name}`} onClick={() => setRemoving(r)}>
+                  <Trash2 aria-hidden />
+                </Button>
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+      {rows.length ? null : <p className="py-6 text-center text-sm text-muted-foreground">No open {noun}s.</p>}
+
+      <RecordDialog
+        open={adding}
+        onClose={() => setAdding(false)}
+        title={`Add ${noun}`}
+        submitLabel={`Add ${noun}`}
+        initial={{ due_date: isoDay(new Date()), kind: "Vendor payments" }}
+        fields={[
+          invoices
+            ? { name: "customer", label: "Customer", hint: "Reuses the customer if the name matches." }
+            : { name: "payee", label: "Payee" },
+          ...(invoices ? [] : [{ name: "kind", label: "Type", hint: "Matched to a category when you pay it." }]),
+          { name: "amount", label: "Amount", type: "money", half: true },
+          { name: "due_date", label: "Due date", type: "date", half: true },
+        ]}
+        error={add.error}
+        busy={add.isPending}
+        onSubmit={add.mutate}
+      />
+      <RecordDialog
+        open={settling !== null}
+        onClose={() => setSettling(null)}
+        title={settling ? `Mark ${settling.name} as paid` : ""}
+        description={
+          settling
+            ? `This adds ${money.exact(settling.amount)} ${invoices ? "in" : "out"} to your transactions.`
+            : undefined
+        }
+        submitLabel="Mark paid"
+        initial={{ account: String(accounts.data?.[0]?.id ?? ""), paid_on: f.today }}
+        fields={[
+          {
+            name: "account",
+            label: invoices ? "Paid into" : "Paid from",
+            type: "select",
+            options: (accounts.data ?? []).map((a) => ({ value: String(a.id), label: a.name })),
+          },
+          { name: "paid_on", label: "Paid on", type: "date" },
+        ]}
+        error={settle.error}
+        busy={settle.isPending}
+        onSubmit={settle.mutate}
+      />
+      <ConfirmDialog
+        open={removing !== null}
+        title={`Remove this ${noun}?`}
+        action="Remove"
+        busy={remove.isPending}
+        onConfirm={() => remove.mutate(removing!.id)}
+        onClose={() => setRemoving(null)}
+      >
+        {removing?.name} will no longer count in your forecast.
+      </ConfirmDialog>
+    </Panel>
+  );
+}

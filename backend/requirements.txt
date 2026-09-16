@@ -1,0 +1,10 @@
+Django>=6.0,<6.1
+djangorestframework>=3.16,<4
+dj-database-url>=2.3
+python-dotenv>=1.0
+anthropic>=1.7,<2
+httpx>=0.28
+defusedxml>=0.7
+Pillow>=11
+tzdata
+waitress>=3.0

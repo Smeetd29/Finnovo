@@ -1,156 +1,149 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { TrendingDown, TrendingUp } from "lucide-react";
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { ArrowDown, ArrowUp, Equal, Plus } from "lucide-react";
 
-import { Badge } from "@/components/ui/badge";
+import { Empty, Loaded, Page, Panel, Tag } from "@/components/app/page";
+import { useProductEditor } from "@/components/app/products";
+import { Legend } from "@/components/charts/charts";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Table, TableBody, TableCell, TableHead, TableRow } from "@/components/ui/table";
-import { formatCurrency } from "@/lib/utils";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { api } from "@/lib/api";
+import { useApi, useChange, useMoney } from "@/lib/hooks";
+import type { Product } from "@/lib/types";
 
-type ProductRow = {
-  id: string;
-  product: string;
-  ourPrice: number;
-  marketPrice: number;
-  demandIndex: number; // dummy 0-100
-  marginPct: number; // dummy 0-100
-};
+const ACTION = {
+  lower: { label: "Lower", icon: ArrowDown, tone: "warning" },
+  raise: { label: "Raise", icon: ArrowUp, tone: "info" },
+  hold: { label: "Hold", icon: Equal, tone: "neutral" },
+} as const;
 
-const DUMMY_PRODUCTS: ProductRow[] = [
-  { id: "p1", product: "Product A", ourPrice: 520, marketPrice: 480, demandIndex: 78, marginPct: 36 },
-  { id: "p2", product: "Product B", ourPrice: 310, marketPrice: 330, demandIndex: 55, marginPct: 42 },
-  { id: "p3", product: "Product C", ourPrice: 210, marketPrice: 195, demandIndex: 63, marginPct: 28 },
-  { id: "p4", product: "Product D", ourPrice: 150, marketPrice: 165, demandIndex: 41, marginPct: 18 },
-];
-
-function recFromDiffPct(diffPct: number) {
-  // diffPct = (our - market)/market*100
-  if (diffPct > 3) return { action: "Decrease price", tone: "down" as const, pct: Math.min(10, Math.round(diffPct)) };
-  if (diffPct < -3) return { action: "Increase price (or hold)", tone: "up" as const, pct: Math.min(10, Math.round(Math.abs(diffPct))) };
-  return { action: "Hold price", tone: "hold" as const, pct: 0 };
-}
-
-export default function MarketComparisonPage() {
-  const [threshold] = useState(3); // fixed for speed
-
-  const rows = useMemo(() => {
-    return DUMMY_PRODUCTS.map((p) => {
-      const diffPct = ((p.ourPrice - p.marketPrice) / p.marketPrice) * 100;
-      const rec =
-        diffPct > threshold
-          ? { action: "Decrease price", tone: "down" as const, pct: Math.min(12, Math.round(diffPct)) }
-          : diffPct < -threshold
-            ? { action: "Increase price", tone: "up" as const, pct: Math.min(12, Math.round(Math.abs(diffPct))) }
-            : { action: "Hold price", tone: "hold" as const, pct: 0 };
-
-      const recommendedPrice =
-        rec.tone === "down"
-          ? Math.round(p.ourPrice * (1 - rec.pct / 100))
-          : rec.tone === "up"
-            ? Math.round(p.ourPrice * (1 + rec.pct / 100))
-            : p.ourPrice;
-
-      return { ...p, diffPct, rec, recommendedPrice };
-    });
-  }, [threshold]);
-
-  const chartData = useMemo(
-    () =>
-      rows.map((r) => ({
-        product: r.product,
-        ourPrice: r.ourPrice,
-        marketPrice: r.marketPrice,
-      })),
-    [rows],
-  );
+export default function PricingPage() {
+  const money = useMoney();
+  const products = useApi<Product[]>("products");
+  const editor = useProductEditor();
+  const apply = useChange((p: Product) => api.patch(`products/${p.id}`, { price: p.suggested_price }), {
+    success: "Price updated",
+  });
 
   return (
-    <div className="max-w-screen-2xl mx-auto w-full pb-10 pt-6 space-y-6">
-      <Card className="border-none drop-shadow-sm">
-        <CardHeader className="gap-y-2 lg:flex-row lg:items-start lg:justify-between">
-          <div className="space-y-1">
-            <CardTitle className="text-xl">Market comparison</CardTitle>
-            <div className="text-sm text-muted-foreground">
-              Recommendation to adjust price (dummy data): if you are priced above the market, decrease; below, increase/hold.
-            </div>
-          </div>
-          <div className="flex gap-2">
-            <Badge variant="outline">Threshold ±{threshold}%</Badge>
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-6">
-          <Card className="border-none shadow-none">
-            <CardHeader className="pb-3">
-              <CardTitle className="text-lg">Our vs market price</CardTitle>
-            </CardHeader>
-            <CardContent className="pt-0">
-              <ResponsiveContainer width="100%" height={280}>
-                <BarChart data={chartData}>
-                  <CartesianGrid strokeDasharray="3 3" />
-                  <XAxis dataKey="product" tick={{ fontSize: 11 }} />
-                  <YAxis tickFormatter={(v) => formatCurrency(v)} width={80} />
-                  <Tooltip />
-                  <Bar dataKey="ourPrice" fill="#3d82f6" radius={[4,4,0,0]} />
-                  <Bar dataKey="marketPrice" fill="#f43f5e" radius={[4,4,0,0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </CardContent>
-          </Card>
-
-          <Card className="border-none shadow-none">
-            <CardHeader className="pb-3">
-              <CardTitle className="text-lg">Recommended actions</CardTitle>
-            </CardHeader>
-            <CardContent className="pt-0">
-              <Table>
-                <TableHead>
-                  <TableRow>
-                    <TableCell>Product</TableCell>
-                    <TableCell>Our price</TableCell>
-                    <TableCell>Market price</TableCell>
-                    <TableCell>Diff</TableCell>
-                    <TableCell>Recommendation</TableCell>
-                    <TableCell>New price (suggested)</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {rows.map((r) => (
-                    <TableRow key={r.id}>
-                      <TableCell className="font-medium">{r.product}</TableCell>
-                      <TableCell>{formatCurrency(r.ourPrice)}</TableCell>
-                      <TableCell>{formatCurrency(r.marketPrice)}</TableCell>
-                      <TableCell>
-                        <span className={r.diffPct > 0 ? "text-rose-500" : "text-emerald-500"}>
-                          {r.diffPct > 0 ? "+" : ""}
-                          {r.diffPct.toFixed(1)}%
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        {r.rec.tone === "down" ? (
-                          <Badge variant="destructive">Decrease</Badge>
-                        ) : r.rec.tone === "up" ? (
-                          <Badge variant="default">Increase</Badge>
-                        ) : (
-                          <Badge variant="secondary">Hold</Badge>
-                        )}
-                      </TableCell>
-                      <TableCell className="font-medium">{formatCurrency(r.recommendedPrice)}</TableCell>
+    <Page
+      title="Pricing"
+      description="Your price against your cost and the market. Suggestions move at most 12% at a time and always keep a margin."
+      actions={
+        <Button onClick={() => editor.edit("new")}>
+          <Plus aria-hidden /> Add product
+        </Button>
+      }
+    >
+      <Loaded query={products}>
+        {(rows) =>
+          rows.length ? (
+            <div className="space-y-6">
+              <Panel title="Where each price sits">
+                <PriceRuler rows={rows} />
+              </Panel>
+              <Panel title="Suggested changes">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="pl-0">Product</TableHead>
+                      <TableHead className="text-right">Your price</TableHead>
+                      <TableHead className="text-right">Market</TableHead>
+                      <TableHead className="text-right">Difference</TableHead>
+                      <TableHead className="text-right">Margin</TableHead>
+                      <TableHead>Suggestion</TableHead>
+                      <TableHead className="w-0 pr-0">
+                        <span className="sr-only">Actions</span>
+                      </TableHead>
                     </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-              <div className="mt-3 text-xs text-muted-foreground">
-                In real usage, plug your SKU list + competitor/pricing feeds. This is a fast dummy page.
-              </div>
-            </CardContent>
-          </Card>
-        </CardContent>
-      </Card>
+                  </TableHeader>
+                  <TableBody>
+                    {rows.map((p) => {
+                      const { label, icon: Icon, tone } = ACTION[p.action];
+                      return (
+                        <TableRow key={p.id}>
+                          <TableCell className="min-w-40 pl-0">
+                            <p className="font-medium">{p.name}</p>
+                            <p className="text-xs text-muted-foreground">{p.sku}</p>
+                          </TableCell>
+                          <TableCell className="text-right tabular-nums">{money.exact(p.price)}</TableCell>
+                          <TableCell className="text-right tabular-nums">{money.exact(p.market_price)}</TableCell>
+                          <TableCell className="text-right tabular-nums">
+                            {p.market_gap_pct > 0 ? "+" : ""}
+                            {p.market_gap_pct.toFixed(1)}%
+                          </TableCell>
+                          <TableCell className="text-right tabular-nums">{p.margin_pct.toFixed(1)}%</TableCell>
+                          <TableCell className="whitespace-nowrap">
+                            <Tag tone={tone}>
+                              <Icon className="size-3" aria-hidden /> {label}
+                              {p.action === "hold" ? "" : ` to ${money.exact(p.suggested_price)}`}
+                            </Tag>
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap pr-0 text-right">
+                            {p.action === "hold" ? null : (
+                              <Button size="sm" variant="outline" disabled={apply.isPending} onClick={() => apply.mutate(p)}>
+                                Apply
+                              </Button>
+                            )}
+                            <Button size="sm" variant="ghost" onClick={() => editor.edit(p)}>
+                              Edit
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </Panel>
+            </div>
+          ) : (
+            <Empty title="No products yet" action={<Button onClick={() => editor.edit("new")}>Add product</Button>}>
+              Add what you sell with its cost and the going market price.
+            </Empty>
+          )
+        }
+      </Loaded>
+      {editor.dialog}
+    </Page>
+  );
+}
+
+/** Cost, market and your price on one line per product, on a shared scale. */
+function PriceRuler({ rows }: { rows: Product[] }) {
+  const money = useMoney();
+  const max = Math.max(...rows.flatMap((p) => [p.price, p.market_price, p.unit_cost])) * 1.06;
+  const at = (n: number) => `${(n / max) * 100}%`;
+  return (
+    <div className="space-y-4">
+      <Legend
+        items={[
+          { label: "Your price", color: "var(--series-1)" },
+          { label: "Market price", color: "var(--series-2)" },
+          { label: "Unit cost", color: "var(--axis)" },
+        ]}
+      />
+      <ul className="space-y-4">
+        {rows.map((p) => (
+          <li key={p.id} className="grid items-center gap-x-6 gap-y-1.5 sm:grid-cols-[11rem_1fr]">
+            <span className="truncate text-sm">{p.name}</span>
+            <div
+              className="relative h-6"
+              role="img"
+              aria-label={`Cost ${money.exact(p.unit_cost)}, market ${money.exact(p.market_price)}, your price ${money.exact(p.price)}`}
+              title={`Cost ${money.exact(p.unit_cost)} · Market ${money.exact(p.market_price)} · Yours ${money.exact(p.price)}`}
+            >
+              <span className="absolute inset-x-0 top-1/2 h-px bg-[var(--grid)]" />
+              <span
+                className="absolute top-1/2 h-1 -translate-y-1/2 rounded-full bg-[var(--series-soft)]"
+                style={{ left: at(Math.min(p.unit_cost, p.price)), width: at(Math.abs(p.price - p.unit_cost)) }}
+              />
+              <span className="absolute top-1/2 h-3 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--axis)]" style={{ left: at(p.unit_cost) }} />
+              <span className="absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-[2px] bg-[var(--series-2)] ring-2 ring-card" style={{ left: at(p.market_price) }} />
+              <span className="absolute top-1/2 size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--series-1)] ring-2 ring-card" style={{ left: at(p.price) }} />
+            </div>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
-

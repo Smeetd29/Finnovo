@@ -1,160 +1,65 @@
 "use client";
 
-import { useMemo } from "react";
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis, Pie, PieChart, Cell } from "recharts";
-import { Users, ShoppingBag, TrendingUp } from "lucide-react";
+import { useState } from "react";
 
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { formatCurrency } from "@/lib/utils";
+import { Choice } from "@/components/app/form";
+import { Empty, Loaded, Page, Panel, Stat, StatRow } from "@/components/app/page";
+import { ColumnChart, RankedBars } from "@/components/charts/charts";
+import { useApi, useMoney } from "@/lib/hooks";
+import type { CustomerInsights } from "@/lib/types";
 
-type HourRow = { hour: number; label: string; orders: number };
+const DAYS: Record<string, string> = { Mon: "Monday", Tue: "Tuesday", Wed: "Wednesday", Thu: "Thursday", Fri: "Friday", Sat: "Saturday", Sun: "Sunday" };
+const clock = (hour: number) => `${hour % 12 || 12} ${hour < 12 ? "am" : "pm"}`;
 
-const DAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-
-export default function CustomerInsightsPage() {
-  const peakHour = 19;
-
-  const hourData: HourRow[] = useMemo(() => {
-    return Array.from({ length: 24 }).map((_, hour) => {
-      const x = hour;
-      const base = 8 + Math.sin((x / 24) * Math.PI * 2) * 2;
-      const evening = Math.max(0, 1 - Math.abs(x - peakHour) / 6) * 42;
-      const lunch = Math.max(0, 1 - Math.abs(x - 13) / 4) * 18;
-      const orders = Math.round(base + evening + lunch);
-      return { hour, label: `${hour < 10 ? `0${hour}` : hour}:00`, orders };
-    });
-  }, []);
-
-  const dayOfWeekOrders = useMemo(() => {
-    // Dummy: strongest demand mid-week + weekend spikes
-    const vals = [72, 80, 88, 94, 90, 105, 98];
-    return DAY_LABELS.map((d, i) => ({ day: d, orders: vals[i]! }));
-  }, []);
-
-  const channelDist = useMemo(() => {
-    const rows = [
-      { name: "Organic search", value: 42 },
-      { name: "WhatsApp / referrals", value: 26 },
-      { name: "Paid ads", value: 18 },
-      { name: "Marketplaces", value: 14 },
-    ];
-    return rows;
-  }, []);
-
-  const repeatCustomerRate = 0.31; // dummy
-  const avgOrderValue = 1240; // dummy INR
-  const topChannel = channelDist.slice().sort((a, b) => b.value - a.value)[0]?.name ?? "—";
-
-  const pieColors = ["#3d82f6", "#12C6FF", "#FF647F", "#FF9354"];
-
+export default function CustomersPage() {
+  const money = useMoney();
+  const [days, setDays] = useState("90");
+  const insights = useApi<CustomerInsights>(`customer-insights?days=${days}`);
   return (
-    <div className="max-w-screen-2xl mx-auto w-full pb-10 pt-6 space-y-6">
-      <Card className="border-none drop-shadow-sm">
-        <CardHeader className="gap-y-2 lg:flex-row lg:items-start lg:justify-between">
-          <div className="space-y-1">
-            <CardTitle className="text-xl flex items-center gap-2">
-              <Users className="size-5 text-blue-600" />
-              Customer pattern insights (dummy)
-            </CardTitle>
-            <div className="text-sm text-muted-foreground">
-              Peak shopping time: <b>{peakHour}:00</b>. Insights are demo-only.
+    <Page
+      title="Customers"
+      description="When people buy, how they find you, and how many come back."
+      actions={
+        <Choice
+          aria-label="Period"
+          value={days}
+          onChange={setDays}
+          className="w-40"
+          options={["30", "90", "180"].map((d) => ({ value: d, label: `Last ${d} days` }))}
+        />
+      }
+    >
+      <Loaded query={insights} skeleton="h-[36rem]">
+        {(c) =>
+          c.orders ? (
+            <div className="space-y-6">
+              <StatRow>
+                <Stat label="Orders" value={c.orders.toLocaleString()}>
+                  <p className="text-xs text-muted-foreground">From {c.customers.toLocaleString()} customers</p>
+                </Stat>
+                <Stat label="Order revenue" value={money.whole(c.revenue)} />
+                <Stat label="Average order" value={money.exact(c.average_order_value)} />
+                <Stat label="Came back" value={`${c.repeat_rate_pct}%`}>
+                  <p className="text-xs text-muted-foreground">Ordered more than once</p>
+                </Stat>
+              </StatRow>
+              <Panel title={`Busiest around ${clock(c.peak_hour!)}`} description="Orders by hour of the day">
+                <ColumnChart data={c.by_hour} x="hour" y="orders" unit="orders" xLabel={clock} highlight={(r) => r.hour === c.peak_hour} />
+              </Panel>
+              <div className="grid gap-6 xl:grid-cols-2">
+                <Panel title={`${DAYS[c.peak_day!]} is your best day`} description="Orders by day of the week">
+                  <ColumnChart data={c.by_weekday} x="day" y="orders" unit="orders" highlight={(r) => r.day === c.peak_day} />
+                </Panel>
+                <Panel title="How customers find you" description="Share of orders by channel">
+                  <RankedBars rows={c.channels.map((ch) => ({ key: ch.name, label: ch.name, value: ch.share_pct }))} format={(n) => `${n}%`} />
+                </Panel>
+              </div>
             </div>
-          </div>
-          <div className="flex gap-2 flex-wrap">
-            <Badge variant="outline">Repeat: {(repeatCustomerRate * 100).toFixed(0)}%</Badge>
-            <Badge variant="secondary">AOV: {formatCurrency(avgOrderValue)}</Badge>
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-6">
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <Card className="border-none shadow-none lg:col-span-2">
-              <CardHeader className="pb-3">
-                <CardTitle className="text-lg flex items-center gap-2">
-                  <ShoppingBag className="size-4" />
-                  Orders by hour
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="pt-0">
-                <ResponsiveContainer width="100%" height={260}>
-                  <BarChart data={hourData}>
-                    <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis dataKey="label" interval={3} tick={{ fontSize: 10 }} />
-                    <YAxis />
-                    <Tooltip />
-                    <Bar dataKey="orders" fill="#12C6FF" radius={[6, 6, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </CardContent>
-            </Card>
-
-            <Card className="border-none shadow-none">
-              <CardHeader className="pb-3">
-                <CardTitle className="text-lg flex items-center gap-2">
-                  <TrendingUp className="size-4" />
-                  What this means
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="pt-0 text-sm text-muted-foreground space-y-3">
-                <div className="rounded-md border bg-slate-50 dark:bg-slate-900/30 p-3">
-                  Your customers buy more around {peakHour}:00. Plan promotions and live support for this window.
-                </div>
-                <div className="space-y-2">
-                  <div><b>Top channel:</b> {topChannel}</div>
-                  <div><b>Repeat rate:</b> {(repeatCustomerRate * 100).toFixed(0)}% (dummy)</div>
-                  <div><b>Action:</b> increase retention offers (bundle / loyalty points) for repeat buyers.</div>
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <Card className="border-none shadow-none">
-              <CardHeader className="pb-3">
-                <CardTitle className="text-lg">Orders by day</CardTitle>
-              </CardHeader>
-              <CardContent className="pt-0">
-                <ResponsiveContainer width="100%" height={240}>
-                  <BarChart data={dayOfWeekOrders}>
-                    <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis dataKey="day" />
-                    <YAxis />
-                    <Tooltip />
-                    <Bar dataKey="orders" fill="#3d82f6" radius={[6, 6, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </CardContent>
-            </Card>
-
-            <Card className="border-none shadow-none">
-              <CardHeader className="pb-3">
-                <CardTitle className="text-lg">Channel mix</CardTitle>
-              </CardHeader>
-              <CardContent className="pt-0">
-                <ResponsiveContainer width="100%" height={240}>
-                  <PieChart>
-                    <Pie
-                      data={channelDist}
-                      dataKey="value"
-                      nameKey="name"
-                      outerRadius={90}
-                      innerRadius={55}
-                      paddingAngle={3}
-                      isAnimationActive={false}
-                    >
-                      {channelDist.map((_, idx) => (
-                        <Cell key={idx} fill={pieColors[idx % pieColors.length]} />
-                      ))}
-                    </Pie>
-                    <Tooltip />
-                  </PieChart>
-                </ResponsiveContainer>
-              </CardContent>
-            </Card>
-          </div>
-        </CardContent>
-      </Card>
-    </div>
+          ) : (
+            <Empty title="No orders in this period">Orders from your storefront will appear here once they&apos;re recorded.</Empty>
+          )
+        }
+      </Loaded>
+    </Page>
   );
 }
-

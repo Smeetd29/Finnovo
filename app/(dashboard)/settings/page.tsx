@@ -1,56 +1,126 @@
-import { DashboardPageShell } from "@/components/dashboard/dashboard-page-shell";
+"use client";
+
+import { useQueryClient } from "@tanstack/react-query";
+import { X } from "lucide-react";
+import { useMemo, useState } from "react";
+
+import { Choice, ConfirmDialog, Field } from "@/components/app/form";
+import { Loaded, Page, Panel } from "@/components/app/page";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { api } from "@/lib/api";
+import { type Session, useApi, useChange, useSession } from "@/lib/hooks";
+import type { Memory, User } from "@/lib/types";
+
+const CURRENCIES = {
+  USD: "US dollar", EUR: "Euro", GBP: "British pound", INR: "Indian rupee", CAD: "Canadian dollar",
+  AUD: "Australian dollar", JPY: "Japanese yen", SGD: "Singapore dollar", AED: "UAE dirham",
+};
 
 export default function SettingsPage() {
+  const user = useSession().data!.user!;
   return (
-    <DashboardPageShell
-      title="Settings"
-      description="Profile and app preferences (local demo — nothing is saved to a server)."
-    >
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Card className="border border-slate-200/80 shadow-sm">
-          <CardHeader>
-            <CardTitle className="text-base">Profile</CardTitle>
-            <CardDescription>How your name appears in the dashboard.</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="display-name">Display name</Label>
-              <Input id="display-name" defaultValue="Noivern" />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="email">Email</Label>
-              <Input id="email" type="email" placeholder="you@example.com" />
-            </div>
-            <Button type="button" size="sm">
-              Save changes
-            </Button>
-          </CardContent>
-        </Card>
-
-        <Card className="border border-slate-200/80 shadow-sm">
-          <CardHeader>
-            <CardTitle className="text-base">Regional</CardTitle>
-            <CardDescription>Currency and date formats.</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="currency">Currency</Label>
-              <Input id="currency" defaultValue="USD ($)" disabled />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="tz">Time zone</Label>
-              <Input id="tz" defaultValue="America/New_York" />
-            </div>
-            <Button type="button" variant="secondary" size="sm">
-              Update
-            </Button>
-          </CardContent>
-        </Card>
+    <Page title="Settings">
+      <div className="grid items-start gap-6 lg:grid-cols-2">
+        <Preferences user={user} />
+        <div className="space-y-6">
+          <Memories />
+          {user.is_demo ? <ResetDemo /> : null}
+        </div>
       </div>
-    </DashboardPageShell>
+    </Page>
+  );
+}
+
+function Preferences({ user }: { user: User }) {
+  const client = useQueryClient();
+  const [form, setForm] = useState({
+    display_name: user.display_name,
+    currency: user.currency,
+    timezone: user.timezone,
+    low_cash_threshold: String(user.low_cash_threshold),
+  });
+  const set = (change: Partial<typeof form>) => setForm((f) => ({ ...f, ...change }));
+  const zones = useMemo(() => {
+    const all = Intl.supportedValuesOf("timeZone");
+    return (all.includes(user.timezone) ? all : [user.timezone, ...all]).map((z) => ({ value: z, label: z.replaceAll("_", " ") }));
+  }, [user.timezone]);
+  const save = useChange(() => api.patch<User>("profile", form), {
+    success: "Settings saved",
+    quiet: true,
+    onDone: (next) => client.setQueryData<Session>(["session"], (s) => s && { ...s, user: next }),
+  });
+  const errors = save.error?.fields ?? {};
+  return (
+    <Panel title="Preferences" description={user.email || "Demo account"}>
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save.mutate(undefined);
+        }}
+      >
+        <Field label="Display name" error={errors.display_name}>
+          {(p) => <Input {...p} maxLength={80} value={form.display_name} onChange={(e) => set({ display_name: e.target.value })} />}
+        </Field>
+        <Field label="Currency" hint="Changes how amounts are shown. It doesn't convert them." error={errors.currency}>
+          {(p) => (
+            <Choice {...p} value={form.currency} onChange={(currency) => set({ currency })} options={Object.entries(CURRENCIES).map(([value, name]) => ({ value, label: `${value} · ${name}` }))} />
+          )}
+        </Field>
+        <Field label="Time zone" hint="Decides when your day starts and how order times are grouped." error={errors.timezone}>
+          {(p) => <Choice {...p} value={form.timezone} onChange={(timezone) => set({ timezone })} options={zones} />}
+        </Field>
+        <Field label="Cash floor" hint="You're warned when the forecast drops below this." error={errors.low_cash_threshold}>
+          {(p) => <Input {...p} type="number" step="0.01" required value={form.low_cash_threshold} onChange={(e) => set({ low_cash_threshold: e.target.value })} />}
+        </Field>
+        {save.error && !Object.keys(errors).length ? <p role="alert" className="text-sm text-critical">{save.error.message}</p> : null}
+        <Button type="submit" disabled={save.isPending}>
+          Save settings
+        </Button>
+      </form>
+    </Panel>
+  );
+}
+
+function Memories() {
+  const memories = useApi<Memory[]>("assistant/memories");
+  const forget = useChange((id: number) => api.delete(`assistant/memories/${id}`), { success: "Forgotten" });
+  return (
+    <Panel title="What the assistant remembers" description="Facts it saved from your chats and uses in new ones.">
+      <Loaded query={memories} skeleton="h-20">
+        {(rows) =>
+          rows.length ? (
+            <ul className="divide-y">
+              {rows.map((m) => (
+                <li key={m.id} className="flex items-center justify-between gap-3 py-2 text-sm">
+                  {m.text}
+                  <Button variant="ghost" size="icon" aria-label={`Forget: ${m.text}`} disabled={forget.isPending} onClick={() => forget.mutate(m.id)}>
+                    <X aria-hidden />
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-muted-foreground">Nothing yet. Tell it something like “I pay suppliers on Fridays”.</p>
+          )
+        }
+      </Loaded>
+    </Panel>
+  );
+}
+
+function ResetDemo() {
+  const [asking, setAsking] = useState(false);
+  const reset = useChange(() => api.post("sample-data"), { success: "Demo data reset", onDone: () => setAsking(false) });
+  return (
+    <Panel title="Demo data" description="Put everything back the way it started.">
+      <Button variant="outline" onClick={() => setAsking(true)}>
+        Reset demo data
+      </Button>
+      <ConfirmDialog open={asking} title="Reset demo data?" action="Reset" busy={reset.isPending} onConfirm={() => reset.mutate(undefined)} onClose={() => setAsking(false)}>
+        Everything you added or changed in this demo account is replaced. Chats are kept.
+      </ConfirmDialog>
+    </Panel>
   );
 }
