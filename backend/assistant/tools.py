@@ -22,9 +22,6 @@ from finance.services import analytics, forecast, market, pricing
 from finance.services.common import user_today
 
 from . import actions
-from .models import Memory
-
-MAX_MEMORIES = 50
 
 
 class Input(BaseModel):
@@ -233,13 +230,7 @@ def get_market_news(chat, args):
 
 
 def remember(chat, args: Remember):
-    memories = Memory.objects.filter(user=chat.user)
-    if memories.filter(text__iexact=args.fact.strip()).exists():
-        return {"saved": True, "note": "Already remembered."}
-    if memories.count() >= MAX_MEMORIES:
-        raise actions.Problem("Memory is full. The user can remove entries in Settings.")
-    Memory.objects.create(user=chat.user, text=args.fact.strip())
-    return {"saved": True}
+    return Proposed(actions.propose(chat, "memory", "Save to memory", [["Memory", args.fact]], {"text": args.fact}))
 
 
 class Proposed(dict):
@@ -347,8 +338,8 @@ TOOLS = {
         Tool(get_customer_insights, Insights, "Studying customer orders",
              "Order counts, revenue, average order value, repeat rate, busiest hours and days, and sales channels."),
         Tool(get_market_news, Nothing, "Reading market news", "Index prices and recent business headlines."),
-        Tool(remember, Remember, "Saving to memory",
-             "Save a lasting fact or preference the user states about themselves or their business, for future conversations. Not for figures the other tools already return."),
+        Tool(remember, Remember, "Preparing a memory",
+             "Propose remembering a lasting fact or preference the user states about themselves or their business."),
         Tool(propose_transaction, NewTransaction, "Preparing a transaction", "Propose recording a transaction."),
         Tool(propose_goal, NewGoal, "Preparing a goal", "Propose a new goal."),
         Tool(propose_goal_progress, GoalProgress, "Preparing a goal update", "Propose a new saved amount for an existing goal."),

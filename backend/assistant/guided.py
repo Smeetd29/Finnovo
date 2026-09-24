@@ -60,38 +60,62 @@ def names(queryset, field="name") -> list[str]:
     return list(queryset.order_by().values_list(field, flat=True).distinct())
 
 
+def follow_up(text: str) -> bool:
+    low = text.strip().lower()
+    return bool(
+        re.match(r"^(?:what|how) about\b", low)
+        or re.match(r"^and\s+(?:last|this|next|in|for|at|from|yesterday|today|\d)\b", low)
+        or re.match(r"^(?:please\s+)?(?:raise|lower|change|set|update)\s+(?:it|that)\b", low)
+    )
+
+
 def topics(user, text: str) -> dict[str, str]:
     """Only the topics this sentence could be about."""
     low = text.lower()
-    if re.search(r"\b(?:remember|note) (?:that|this|i|we|my)\b", low):
+    question = language.is_question(text)
+    if not question and re.match(r"\s*(?:please )?(?:remember|note)\b", low):
         return {"remember": WRITES["remember"]}
     goal = language.mentioned(text, names(Goal.objects.filter(user=user), "title"))
-    if language.is_question(text):
+    if question or follow_up(text):
         options = dict(READS) | OTHER
+        if re.search(r"\bstock markets?\b|\bmarkets? (?:today|news)\b|\bheadlines?\b", low):
+            return {"news": READS["news"]}
+        if re.search(r"\b(?:reorder\w*|restock\w*|vendors?|suppliers?|prices?|inventory)\b|\brunning out of\b|\bin stock\b", low):
+            return {"products": READS["products"]}
+        if re.search(r"\bbudgets?\b", low):
+            return {"budgets": READS["budgets"]}
+        if re.search(r"\b(?:cash|owe[sd]?|invoices?|bills?)\b", low):
+            return {"forecast": READS["forecast"]}
+        if re.search(r"\b(?:busiest|sales channels?|customers?|orders?)\b", low):
+            return {"customers": READS["customers"]}
+        if payee_in(user, text):
+            return {"transactions": READS["transactions"]}
         if re.search(r"\b(?:revenue|income|earn(?:ed)?|profit|sav(?:e|ings?) rate)\b", low) and language.period(text, tools.user_today(user)):
+            return {"spending": READS["spending"]}
+        if re.search(r"\b(?:spend|spent|spending)\b|\bwhere did my money go\b", low):
             return {"spending": READS["spending"]}
         if goal and re.search(r"\bgoals?\b", low) or re.search(r"\bmy goals?\b", low):
             return {"goals": READS["goals"]}
-        if re.search(r"\bowe[sd]?\b|\binvoices?\b|\bbills?\b", low):
-            return {"forecast": READS["forecast"]}
         if re.search(r"\bfinanc(?:es|ially)\b|\bhow (?:am i|are things|is (?:my )?(?:business|money)) (?:doing|going|looking)\b", low):
             return {"overall": "how things are going overall"}
-        if payee_in(user, text):
-            return {k: options[k] for k in ("transactions", "forecast")}
         return options
-    money, options = language.amounts(text), dict(OTHER) | {"remember": WRITES["remember"]}
+    money, options = language.amounts(text), dict(OTHER)
+    if re.fullmatch(r"\s*(?:hi|hey|hello)[!.\s]*", low):
+        return options
     product = language.mentioned(text, names(Product.objects.filter(user=user)))
-    if product and re.search(r"\b(?:price|suggest\w*|raise|lower|sell)\b", low):
+    if re.search(r"\bprice\b", low) or product and re.search(r"\b(?:suggest\w*|raise|lower|sell)\b", low):
         return {"set_price": WRITES["set_price"]}
-    if "budget" in low:
-        return {"set_budget": WRITES["set_budget"], "budgets": READS["budgets"]}
+    if re.search(r"\bbudgets?\b", low):
+        k = "set_budget" if re.search(r"\b(?:set|raise|lower|change|update|increase|decrease)\b", low) else "budgets"
+        return {k: (WRITES | READS)[k]}
+    if re.search(r"\b(?:save|saving) (?:up )?.*\bfor\b|\b(?:new|create|add) (?:a )?(?:savings )?goal\b", low):
+        return {"add_goal": WRITES["add_goal"]}
+    if goal and re.search(r"\b(?:saved|put|update|add|progress)\b", low):
+        return {"goal_progress": WRITES["goal_progress"]}
+    if re.search(r"\b(?:paid|received|spent|record|got|sold|deposit(?:ed)?)\b|\badd\s+(?:a\b|[$€£₹]?\d)", low):
+        return {"add_transaction": WRITES["add_transaction"]}
     if money:
-        options |= {k: WRITES[k] for k in ("add_transaction", "add_goal")}
-        if re.search(r"\b(?:save|saving) (?:up )?.*\bfor\b|\b(?:new|create|add) (?:a )?(?:savings )?goal\b", low):
-            return {"add_goal": WRITES["add_goal"]}
-        if goal:
-            options["goal_progress"] = WRITES["goal_progress"]
-        return options
+        return options | {k: WRITES[k] for k in ("add_transaction", "add_goal")}
     return options | READS
 
 
@@ -101,7 +125,15 @@ def payee_in(user, text: str) -> str | None:
     return max(found, key=len, default=None)
 
 
-def choose_topic(engine, options: dict, text: str, earlier: str) -> str:
+def route(user, engine, text: str, earlier: str = "") -> str:
+    options = topics(user, text)
+    if earlier and follow_up(text) and len(options) > 1:
+        previous = topics(user, earlier)
+        options = {k: v for k, v in previous.items() if k in READS} or options
+    return choose_topic(engine, options, text, earlier)
+
+
+def choose_topic(engine, options: dict, text: str, earlier: str = "") -> str:
     if len(options) == 1:
         return next(iter(options))
     system = "Pick the one topic that fits the user's message to a finance app.\n" + "\n".join(f"- {k}: {v}" for k, v in options.items())
@@ -109,7 +141,7 @@ def choose_topic(engine, options: dict, text: str, earlier: str) -> str:
     for question, topic in EXAMPLES:
         if topic in options:
             messages += [{"role": "user", "content": question}, {"role": "assistant", "content": f'{{"topic": "{topic}"}}'}]
-    asked = f"(Before this they asked: {earlier[:200]})\n{text}" if earlier else text
+    asked = f"(Before this they asked: {earlier[:200]})\n{text}" if earlier and follow_up(text) else text
     messages.append({"role": "user", "content": asked[:1500]})
     schema = {"type": "object", "properties": {"topic": {"enum": list(options)}}, "required": ["topic"]}
     topic = engine.choose(messages, schema).get("topic")
@@ -154,12 +186,15 @@ def transaction_args(engine, user, text: str) -> dict:
         schema,
     )
     payee = str(found.get("payee") or "").strip(" .\"'")
-    if not payee or payee.lower() not in text.lower():
+    if not payee or not re.search(rf"(?<!\w){re.escape(payee)}(?!\w)", text, re.I):
         raise Ask("Who was the payment to or from?")
     # What this payee was filed under last time beats a guess.
     last = Transaction.objects.filter(user=user, payee__iexact=payee, category__isnull=False).select_related("category", "account").first()
     category = category or (last.category.name if last else found.get("category"))
-    received = bool(re.search(r"\b(?:received|got paid|paid me|refund(?:ed)?|deposit(?:ed)?|earned|sold)\b", text.lower()))
+    received = bool(re.search(
+        r"\b(?:received|got paid|paid me|refund(?:ed)?|deposit(?:ed)?|earned|sold)\b"
+        r"|\bgot\s+[$€£₹]?\s*\d.+\bfrom\b", text.lower()
+    ))
     return {
         "payee": last.payee if last else payee,
         "amount": str(amount if received else -amount),
@@ -169,18 +204,22 @@ def transaction_args(engine, user, text: str) -> dict:
     }
 
 
-def change(engine, conversation, topic: str, text: str) -> tuple[str, dict]:
+def change(engine, conversation, topic: str, text: str, earlier: str = "") -> tuple[str, dict]:
     """The tool and arguments for a change the user asked for."""
     user = conversation.user
     if topic == "add_transaction":
         return "propose_transaction", transaction_args(engine, user, text)
     if topic == "set_budget":
-        category = language.mentioned(text, names(Category.objects.filter(user=user)))
+        categories = names(Category.objects.filter(user=user))
+        category = language.mentioned(text, categories) or language.mentioned(earlier, categories)
         if not category:
             raise Ask("Which category's budget should I change?")
         return "propose_budget", {"category": category, "monthly_budget": str(one_amount(text, "budget"))}
     if topic == "set_price":
-        product = language.mentioned(text, names(Product.objects.filter(user=user)))
+        products = names(Product.objects.filter(user=user))
+        product = language.mentioned(text, products) or language.mentioned(earlier, products)
+        if not product:
+            raise Ask("Which product's price should I change?")
         if not language.amounts(text) and re.search(r"\b(?:suggest\w*|recommend\w*|market)\b", text.lower()):
             view = next(p for p in pricing.products(user) if p["name"] == product)
             price = view["market_price"] if "market" in text.lower() else view["suggested_price"]
@@ -201,18 +240,25 @@ def change(engine, conversation, topic: str, text: str) -> tuple[str, dict]:
         title = (m[1] if m else "Savings").strip()
         return "propose_goal", {"title": title[:1].upper() + title[1:120], "target_amount": str(amount), "target_date": due.isoformat()}
     fact = re.sub(r"^\s*(?:please\s+)?(?:remember|note)\s+(?:this:?\s+|that\s+)?", "", text, flags=re.I).strip()
+    if re.fullmatch(r"(?:please\s+)?(?:remember|note)(?:\s+(?:this|that))?[.!]?", text.strip(), re.I):
+        raise Ask("What should I remember?")
     return "remember", {"fact": fact[:1].upper() + fact[1:300]}
 
 
 # --- the turn -----------------------------------------------------------------
 
 
-def look_up(user, topic: str, text: str, earlier: str) -> list[str]:
+def look_up(user, topic: str, text: str, earlier: str = "") -> list[str]:
     books = Books(user)
+    earlier = earlier if follow_up(text) else ""
     period = language.period(text, books.today)
     if topic == "transactions":
-        category = language.mentioned(text, names(Category.objects.filter(user=user)))
-        return books.transactions(period, payee_in(user, text) or (None if category else payee_in(user, earlier)), category)
+        categories = names(Category.objects.filter(user=user))
+        payee, category = payee_in(user, text), language.mentioned(text, categories)
+        if not (payee or category) and earlier:
+            payee = payee_in(user, earlier)
+            category = language.mentioned(earlier, categories)
+        return books.transactions(period or language.period(earlier, books.today), payee, category)
     if topic in ("spending", "budgets"):
         return getattr(books, topic)(period)
     return getattr(books, topic)()
@@ -222,12 +268,18 @@ def run(conversation, text: str, engine, history: list[dict]):
     """Yields ("step", label, state), ("text", piece), ("action", action) and
     ("check", figures) as they happen."""
     user = conversation.user
+    history = history[-4:] if follow_up(text) else []
     earlier = next((m["content"] for m in reversed(history) if m["role"] == "user"), "")
-    topic = choose_topic(engine, topics(user, text), text, earlier)
+    if earlier and not language.is_question(text) and re.match(r"\s*(?:please\s+)?(?:raise|lower|change|set|update)\s+(?:it|that)\b", text, re.I):
+        previous = topics(user, earlier)
+        topic = next(iter(previous)) if len(previous) == 1 else None
+    else:
+        topic = None
+    topic = topic if topic in WRITES else route(user, engine, text, earlier)
 
     if topic in WRITES:
         try:
-            name, arguments = change(engine, conversation, topic, text)
+            name, arguments = change(engine, conversation, topic, text, earlier)
         except Ask as question:
             yield "text", str(question)
             return
@@ -237,8 +289,6 @@ def run(conversation, text: str, engine, history: list[dict]):
         if outcome.action:
             yield "text", "Here's the change. Check the details, then confirm it."
             yield "action", outcome.action
-        elif outcome.ok:
-            yield "text", "I'll remember that. You can see or remove it in Settings."
         else:
             yield "text", f"I couldn't prepare that. {outcome.content}"
         return
@@ -246,8 +296,11 @@ def run(conversation, text: str, engine, history: list[dict]):
     yield "step", LABELS[topic], "running"
     figures = "\n".join(look_up(user, topic, text, earlier))
     yield "step", LABELS[topic], "done"
+    if topic == "spending" and figures.startswith("There are no transactions for "):
+        yield "text", figures
+        return
     written = []
-    for piece in engine.write(history[-4:], text, figures):
+    for piece in engine.write(history, text, figures):
         written.append(piece)
         yield "text", piece
     answer = "".join(written)

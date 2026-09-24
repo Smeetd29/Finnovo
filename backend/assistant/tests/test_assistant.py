@@ -79,7 +79,7 @@ class ChatTests(AssistantCase):
         url = f"/api/assistant/actions/{action['id']}"
         stranger = APIClient()
         stranger.force_authenticate(User.objects.create(username="bob"))
-        self.assertEqual(stranger.post(url, {"confirm": True}, format="json").status_code, 400)
+        self.assertEqual(stranger.post(url, {"confirm": True}, format="json").status_code, 404)
         self.assertEqual(self.client.post(url, {"confirm": True}, format="json").json()["status"], "confirmed")
         self.assertEqual(self.client.post(url, {"confirm": True}, format="json").status_code, 400)
         row = Transaction.objects.get()
@@ -135,7 +135,10 @@ class ChatTests(AssistantCase):
         self.assertFalse(Conversation.objects.exists())
 
     def test_conversations_and_memories_are_private(self):
-        self.send(ScriptedEngine((["Hi"], [Call("1", "remember", {"fact": "Prefers short answers"})]), (["Done"], [])))
+        events = self.send(ScriptedEngine((["Hi"], [Call("1", "remember", {"fact": "Prefers short answers"})]), (["Done"], [])))
+        action = next(e["action"] for e in events if e["type"] == "action")
+        self.assertFalse(Memory.objects.exists())
+        self.assertEqual(self.client.post(f"/api/assistant/actions/{action['id']}", {"confirm": True}).status_code, 200)
         chat = Conversation.objects.get()
         memory = Memory.objects.get()
         stranger = APIClient()
@@ -294,7 +297,7 @@ class ModelChoiceTests(AssistantCase):
     def test_defaults(self):
         self.assertEqual(self.choose([self.local, self.cloud])["default"], "ollama:small")
         self.assertIsNone(self.choose([self.cloud])["default"])  # never cloud unless asked
-        self.assertEqual(self.choose([self.local, self.cloud], OLLAMA_MODEL="big-cloud")["default"], "ollama:big-cloud")
+        self.assertEqual(self.choose([self.local, self.cloud], OLLAMA_MODEL="big-cloud")["default"], "ollama:small")
         self.assertEqual(self.choose([self.local], ANTHROPIC_API_KEY="k")["default"], "anthropic:claude-opus-5-6")
         self.assertIsNone(self.choose([])["default"])
 
@@ -347,7 +350,7 @@ class SmallModelTests(TestCase):
 
         with patch.object(engine, "post", post):
             for _ in range(2):
-                list(chat.reply(conversation, "Am I ok?", engine))
+                list(chat.reply(conversation, "When does my cash fall below my floor?", engine))
         self.assertNotIn("tools", sent[-1])
         # Only the newest question carries the summary.
         self.assertEqual(sum("</books>" in m["content"] for m in sent[-1]["messages"]), 1)

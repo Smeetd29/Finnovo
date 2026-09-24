@@ -238,7 +238,7 @@ export type ModelInfo = {
   name: string;
   where: "anthropic" | "local" | "ollama-cloud";
   vision: boolean;
-  /** Too small to use tools reliably; answers from a summary. */
+  /** Finovo looks up figures and prepares changes for this model. */
   small: boolean;
 };
 export type ModelCatalog = { models: ModelInfo[]; default: string | null };
@@ -257,6 +257,7 @@ export type ChatMessage = {
   text: string;
   steps: ChatStep[];
   error: string;
+  unverified: string[];
   actions: ChatAction[];
 };
 export type ConversationRow = { id: number; title: string; updated_at: string };

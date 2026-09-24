@@ -22,6 +22,7 @@ type StreamEvent =
   | { type: "text"; text: string }
   | ({ type: "step"; index: number } & ChatStep)
   | { type: "action"; action: ChatAction }
+  | { type: "check"; figures: string[] }
   | { type: "error"; message: string }
   | { type: "done" };
 
@@ -77,7 +78,7 @@ export function useChat() {
       abort.current = controller;
       const current = () => abort.current === controller;
       const key = crypto.randomUUID();
-      const blank = { steps: [], error: "", actions: [] };
+      const blank = { steps: [], error: "", actions: [], unverified: [] };
       setMessages((all) => [
         ...all,
         { id: `${key}-q`, role: "user", text, ...blank },
@@ -96,6 +97,7 @@ export function useChat() {
           if (event.type === "start") setConversation(event.conversation.id);
           else if (event.type === "text") patchLast((m) => ({ ...m, text: m.text + event.text }));
           else if (event.type === "action") patchLast((m) => ({ ...m, actions: [...m.actions, event.action] }));
+          else if (event.type === "check") patchLast((m) => ({ ...m, unverified: event.figures }));
           else if (event.type === "error") patchLast((m) => ({ ...m, error: event.message }));
           else if (event.type === "step") {
             const { index, label, state } = event;
@@ -220,7 +222,7 @@ export function Chat({ chat, className }: { chat: ChatState; className?: string 
                 <h2 className="text-balance text-xl font-semibold tracking-tight">What do you want to know?</h2>
                 <p className="text-pretty text-sm text-muted-foreground">
                   {chat.chosen?.small
-                    ? "I answer from a summary of your cash, budgets, bills, stock and goals."
+                    ? "I can look up figures in your books and prepare changes for you to confirm."
                     : "I read your live accounts, budgets, forecast, stock and orders. I can prepare changes too, and nothing is saved until you confirm it."}
                 </p>
               </div>
@@ -319,7 +321,7 @@ function ModelPicker({ chat }: { chat: ChatState }) {
       onChange={chat.setModel}
       placeholder="Pick a model"
       options={models.map((m) => ({ value: m.id, label: `${m.name} · ${place[m.where]}` }))}
-      className="h-8 w-auto max-w-[16rem] gap-1.5 border-transparent bg-transparent px-2 text-xs text-muted-foreground shadow-none hover:bg-muted"
+      className="h-8 w-auto min-w-0 max-w-[16rem] gap-1.5 border-transparent bg-transparent px-2 text-xs text-muted-foreground shadow-none hover:bg-muted [&>span]:min-w-0 [&>span]:truncate [&>svg]:shrink-0"
     />
   );
 }
@@ -328,7 +330,7 @@ function ModelPicker({ chat }: { chat: ChatState }) {
 function ModelNote({ model }: { model: ModelInfo | null }) {
   if (!model) return null;
   const text = model.small
-    ? "This small model runs here and only sees a summary of your books. Expect mistakes, and use a larger model to look things up or make changes."
+    ? "Finovo looks up relevant figures and prepares changes for this model. Check important figures and review changes before confirming."
     : {
     anthropic: "Figures the assistant looks up are sent to Anthropic to write the answer.",
     "ollama-cloud": "This model runs on Ollama's servers, so figures it looks up leave this computer.",
@@ -353,7 +355,7 @@ function NoModel({ chat }: { chat: ChatState }) {
       <p className="text-muted-foreground">
         Add <code className="font-mono text-xs">ANTHROPIC_API_KEY</code> to{" "}
         <code className="font-mono text-xs">backend/.env</code> and restart Django, or start Ollama with a
-        model that supports tools.
+        local model.
       </p>
       <Button size="sm" variant="outline" onClick={() => chat.catalog.refetch()}>
         Check again
@@ -425,7 +427,12 @@ function Bubble({
           </ReactMarkdown>
         </div>
       ) : null}
-      {unchecked && !live ? (
+      {m.unverified.length ? (
+        <p className="flex items-start gap-2 rounded-md bg-muted px-3 py-2 text-sm">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
+          These figures aren&apos;t in your books: {m.unverified.join(", ")}
+        </p>
+      ) : unchecked && !live ? (
         <p className="flex items-start gap-2 rounded-md bg-muted px-3 py-2 text-sm">
           <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
           The assistant didn&apos;t look at your books for this answer, so don&apos;t rely on its figures.

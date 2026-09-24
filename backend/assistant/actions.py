@@ -2,7 +2,9 @@
 
 from types import SimpleNamespace
 
+from django.contrib.auth import get_user_model
 from django.db import transaction as db
+from django.http import Http404
 from django.utils import timezone
 from rest_framework import serializers
 
@@ -10,11 +12,25 @@ from finance import serializers as fs
 from finance.models import Account, Category, Goal, Product
 from finance.services.common import user_today
 
-from .models import PendingAction
+from .models import Memory, PendingAction
 
 
 class Problem(ValueError):
     """A message the model can read and act on."""
+
+
+class MemorySerializer(serializers.Serializer):
+    text = serializers.CharField(min_length=3, max_length=300)
+
+    def create(self, validated_data):
+        user = get_user_model().objects.select_for_update().get(pk=validated_data["user"].pk)
+        memories = Memory.objects.filter(user=user)
+        existing = memories.filter(text__iexact=validated_data["text"]).first()
+        if existing:
+            return existing
+        if memories.count() >= 50:
+            raise serializers.ValidationError({"text": "Memory is full. Remove an entry in Settings first."})
+        return memories.create(**validated_data)
 
 
 def context(user):
@@ -36,6 +52,8 @@ def build(user, kind: str, payload: dict):
         return fs.TransactionSerializer(data=payload, context=ctx)
     if kind == "goal":
         return fs.GoalSerializer(data=payload, context=ctx)
+    if kind == "memory":
+        return MemorySerializer(data=payload)
     if kind == "budget":
         row = Category.objects.filter(user=user, pk=payload["id"]).first()
         fields, cls = {"monthly_budget": payload["monthly_budget"]}, fs.CategorySerializer
@@ -77,7 +95,7 @@ def resolve(user, action_id: int, confirm: bool) -> PendingAction:
         .first()
     )
     if action is None:
-        raise serializers.ValidationError({"detail": "That suggestion no longer exists."})
+        raise Http404("That suggestion no longer exists.")
     if action.status != PendingAction.Status.PENDING:
         raise serializers.ValidationError({"detail": f"Already {action.status}."})
     if confirm:

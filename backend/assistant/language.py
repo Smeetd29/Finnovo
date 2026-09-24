@@ -77,29 +77,30 @@ def period(text: str, today: date) -> tuple[date, date, str] | None:
     return None
 
 
-def _dated(low: str) -> tuple[date | None, int | None, int | None, tuple[int, int]] | None:
-    """An explicit calendar date: (date, month, day, span); date is None without a year."""
+def _dated(low: str) -> tuple[date | None, int | None, int | None] | None:
+    """An explicit date, or the month and day when the year is missing."""
     if m := re.search(ISO, low):
-        return _real(*m.groups()), None, None, m.span()
+        return _real(*m.groups()), None, None
     if m := re.search(MONTH_DAY, low):
         month, day, year = MONTHS[m[1]], int(m[2]), m[3]
     elif m := re.search(DAY_MONTH, low):
         month, day, year = MONTHS[m[2]], int(m[1]), m[3]
     else:
         return None
-    return (_real(year, month, day) if year else None), month, day, m.span()
+    return (_real(year, month, day), None, None) if year else (None, month, day)
 
 
 def past_day(text: str, today: date) -> date:
     """When a payment happened; today unless the text says otherwise."""
     low = text.lower()
     if found := _dated(low):
-        exact, month, day, _ = found
+        exact, month, day = found
         if exact:
             return exact
-        guess = _real(today.year, month, day) if month else None
-        if guess:
-            return guess if guess <= today else (_real(today.year - 1, month, day) or today)
+        if month:
+            for year in range(today.year, max(0, today.year - 9), -1):
+                if (guess := _real(year, month, day)) and guess <= today:
+                    return guess
     if "yesterday" in low:
         return today - timedelta(days=1)
     for i, name in enumerate(DAYS):
@@ -117,11 +118,14 @@ def deadline(text: str, today: date) -> date | None:
             return shift(today, n * (12 if m[2] == "year" else 1))
         return today + timedelta(days=n * (7 if m[2] == "week" else 1))
     if found := _dated(low):
-        exact, month, day, _ = found
+        exact, month, day = found
         if exact:
             return exact
-        guess = _real(today.year, month, day) if month else None
-        return guess if guess and guess > today else (_real(today.year + 1, month, day) if month else None)
+        if month:
+            for year in range(today.year, min(10000, today.year + 9)):
+                if (guess := _real(year, month, day)) and guess >= today:
+                    return guess
+        return None
     if re.search(r"\b(?:end of (?:the|this) year|year end)\b", low):
         return date(today.year, 12, 31)
     if "next year" in low:
@@ -165,26 +169,29 @@ def mentioned(text: str, names) -> str | None:
 def is_question(text: str) -> bool:
     low = text.strip().lower()
     return low.endswith("?") or bool(
-        re.match(r"(what|which|when|where|who|whom|why|how|is|are|am|do|does|did|will|should|can i|could i|have|has|show|tell|list)\b", low)
+        re.match(r"(what|which|when|where|who|whom|why|how|is|are|am|do|does|did|will|should|can|could|would|have|has|show|tell|list)\b", low)
     )
 
 
-FIGURE = re.compile(r"(?<![\w.])([$€£₹]\s?)?(\d[\d,]*(?:\.\d+)?)\s?(k\b|%)?")
+FIGURE = re.compile(r"(?<![\w.])([$€£₹]\s?)?(\d+(?:,\d{3})*(?:\.\d+)?)\s?(k\b|%)?", re.I)
 
 
 def unsupported(answer: str, *sources: str) -> list[str]:
     """Money-sized figures in an answer that appear nowhere in what it was given."""
-    known = [abs(Decimal(n.replace(",", "").rstrip("."))) for s in sources for _, n, _ in FIGURE.findall(s)]
+    known = [
+        (Decimal(n.replace(",", "")) * (1000 if unit.lower() == "k" else 1), unit == "%")
+        for s in sources for _, n, unit in FIGURE.findall(s)
+    ]
     known_dates = {n for s in sources for n in re.findall(r"\b(?:19|20)\d\d\b", s)}
     out = []
     for symbol, raw, unit in FIGURE.findall(answer):
         value = Decimal(raw.replace(",", ""))
-        if raw in known_dates or (value < 100 and not symbol and "." not in raw):
+        if (raw in known_dates and not symbol and not unit) or (value < 100 and not symbol and not unit and "." not in raw):
             continue  # small counts and days of the month
-        scale = 1000 if unit == "k" else 1
+        scale = 1000 if unit.lower() == "k" else 1
         # Rounded versions of a real figure are fine.
         step = Decimal(scale) / (10 ** len(raw.partition(".")[2]))
-        if not any(abs(k - value * scale) <= step / 2 for k in known):
+        if not any(percent == (unit == "%") and abs(k - value * scale) <= step / 2 for k, percent in known):
             shown = f"{symbol.strip()}{raw}{unit}"
             if shown not in out:
                 out.append(shown)

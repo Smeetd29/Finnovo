@@ -406,7 +406,7 @@ def catalog() -> dict:
     wanted = f"ollama:{settings.OLLAMA_MODEL}"
     if models and models[0]["where"] == "anthropic":
         default = models[0]["id"]
-    elif any(m["id"] == wanted for m in models):
+    elif any(m["id"] == wanted and m["where"] == "local" for m in models):
         default = wanted
     else:
         # Never choose a cloud-hosted model unasked: these are someone's books.

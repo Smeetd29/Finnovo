@@ -5,7 +5,7 @@ assistant that works from your real books.
 
 - **Web app**: Next.js 16, React 19, Tailwind (`app/`, `components/`, `lib/`)
 - **API**: Django 6 and Django REST Framework (`backend/`), SQLite by default
-- **Assistant**: Claude, or any tool-capable Ollama model
+- **Assistant**: Claude or Ollama
 
 ## Run it
 
@@ -39,10 +39,13 @@ If its safety system declines a request, a fallback model answers instead.
 
 Install a model that supports tools, for example `ollama pull qwen3:8b`. Local models are found automatically.
 Ollama's `:cloud` models send your financial data to Ollama's servers, so they are used only if you choose one in the
-chat's model menu. Models under 3.5B parameters can't use the tools reliably, so they get a summary of your
-books instead: they answer simple questions, still make mistakes, and can't prepare changes.
+chat's model menu. Local models under 3.5B use guided mode. Finovo looks up the figures for the question
+or prepares a change for your approval. The model writes the answer, and Finovo flags figures it cannot verify.
 
 The assistant can read your data freely, but every change it wants to make waits for you to confirm it.
+
+To check guided routing with an installed model, run `python manage.py check_guided --model qwen2.5-coder:1.5b`
+from `backend/` with the virtual environment active. The command rolls back the demo account it creates.
 
 ## Commands
 
