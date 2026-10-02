@@ -19,7 +19,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from . import serializers as s
-from .models import Bill, Category, Customer, Goal, Invoice, Product, Transaction, VendorOffer
+from .models import Bill, Category, Customer, Goal, Invoice, Order, Product, Transaction, VendorOffer
 from .services import alerts, analytics, csv_io, demo, forecast, market, pricing
 from .services.common import profile_for, user_today
 
@@ -196,6 +196,31 @@ class Page(PageNumberPagination):
     page_size = 25
     page_size_query_param = "page_size"
     max_page_size = 100
+
+
+class OrderViewSet(
+    mixins.ListModelMixin, mixins.CreateModelMixin, mixins.DestroyModelMixin, viewsets.GenericViewSet
+):
+    serializer_class = s.OrderSerializer
+    pagination_class = Page
+
+    def get_queryset(self):
+        return Order.objects.filter(user=self.request.user).order_by("-placed_at", "-id")
+
+    def perform_create(self, serializer):
+        serializer.save(user=self.request.user)
+
+    class ImportInput(serializers.Serializer):
+        file = serializers.FileField()
+
+    @action(detail=False, methods=["post"], url_path="import")
+    def import_csv(self, request):
+        data = self.ImportInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        try:
+            return Response(csv_io.load_orders(request.user, data.validated_data["file"].read()))
+        except csv_io.CsvProblem as exc:
+            raise serializers.ValidationError({"file": [str(exc)]}) from exc
 
 
 class TransactionQuery(serializers.Serializer):

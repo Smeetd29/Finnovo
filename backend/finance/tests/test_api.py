@@ -1,7 +1,7 @@
 import io
 import shutil
 import tempfile
-from datetime import timedelta
+from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
 
 from django.contrib.auth.models import User
@@ -10,7 +10,7 @@ from django.test import TestCase, override_settings
 from PIL import Image
 from rest_framework.test import APIClient
 
-from finance.models import Account, Bill, Category, Customer, Invoice, Transaction
+from finance.models import Account, Bill, Category, Customer, Invoice, Order, Transaction
 from finance.services import demo
 from finance.services.common import user_today
 
@@ -210,6 +210,61 @@ class CsvTests(ApiCase):
         body = b"".join(self.client.get("/api/transactions/export").streaming_content).decode()
         self.assertIn("'=HYPERLINK(1)", body)
         self.assertIn("-1.00", body)
+
+
+class OrderTests(ApiCase):
+    def upload(self, text):
+        file = SimpleUploadedFile("orders.csv", text.encode())
+        return self.client.post("/api/orders/import", {"file": file}, format="multipart")
+
+    def test_import_uses_user_timezone_and_deduplicates_rows(self):
+        self.client.patch("/api/profile", {"timezone": "Asia/Kolkata"}, format="json")
+        day = user_today(self.user)
+        content = (
+            f"Placed_at,Customer,Amount,Channel\n"
+            f"{day},Acme,10.50,\n"
+            f"{day} 10:30,Acme,20,Online\n"
+            f"{day} 10:30,Acme,20,Online\n"
+            f"soon,Other,15,\n"
+            f"{day},,2,\n"
+            f"{day},Other,-5,\n"
+        )
+        first = self.upload(content).json()
+        self.assertEqual((first["imported"], first["duplicates"], first["error_count"]), (3, 0, 3))
+        self.assertEqual([error["line"] for error in first["errors"]], [5, 6, 7])
+        again = self.upload(content).json()
+        self.assertEqual((again["imported"], again["duplicates"]), (0, 3))
+        direct = Order.objects.get(channel="Direct")
+        self.assertEqual(direct.placed_at, datetime.combine(day, time.min, tzinfo=UTC) - timedelta(hours=5, minutes=30))
+        insights = self.client.get("/api/customer-insights").json()
+        self.assertEqual((insights["orders"], insights["customers"], insights["revenue"], insights["peak_hour"]), (3, 1, 50.5, 10))
+        self.assertFalse(Transaction.objects.exists())
+
+    def test_create_list_and_delete_are_private(self):
+        created = self.client.post("/api/orders", {
+            "placed_at": f"{self.today}T12:00:00+00:00", "customer": "Acme", "amount": "25.60",
+        }, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        self.assertEqual(created.json()["channel"], "Direct")
+        order = Order.objects.get()
+        stranger = APIClient()
+        stranger.force_authenticate(self.other)
+        self.assertEqual(stranger.get("/api/orders").json()["results"], [])
+        self.assertEqual(stranger.get("/api/customer-insights").json()["orders"], 0)
+        self.assertEqual(stranger.delete(f"/api/orders/{order.pk}").status_code, 404)
+        self.assertEqual(self.client.get("/api/orders?page_size=1").json()["results"][0]["customer"], "Acme")
+        self.assertEqual(self.client.delete(f"/api/orders/{order.pk}").status_code, 204)
+        self.assertEqual(self.client.get("/api/customer-insights").json()["orders"], 0)
+
+    def test_errors_use_field_names(self):
+        self.assertIn("file", self.upload("date,customer\n2025-01-02,Acme\n").json())
+        self.assertIn("file", self.client.post("/api/orders/import", {}).json())
+        self.client.patch("/api/profile", {"timezone": "America/New_York"}, format="json")
+        response = self.client.post("/api/orders", {
+            "placed_at": "2026-03-08T02:30", "customer": "Acme", "amount": "1",
+        }, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("placed_at", response.json())
 
 
 class ReportTests(ApiCase):

@@ -1,12 +1,14 @@
 import csv
 import io
 from collections import Counter
-from datetime import datetime
+from datetime import UTC, datetime, time
 from decimal import Decimal, InvalidOperation
 
+from django.contrib.auth import get_user_model
 from django.db import transaction as db
 
-from ..models import Account, Category, Transaction
+from ..models import Account, Category, Order, Transaction
+from .common import user_zone
 
 MAX_ROWS = 5000
 DATE_FORMATS = ("%Y-%m-%d", "%m/%d/%Y", "%d %b %Y", "%b %d, %Y")
@@ -55,21 +57,43 @@ def parse_amount(raw: str) -> Decimal:
         raise ValueError(f"unreadable amount “{raw}”")
     if not value.is_finite() or value == 0 or abs(value) >= Decimal("1e12"):
         raise ValueError(f"amount “{raw}” is out of range")
-    return value.quantize(Decimal("0.01"))
+    value = value.quantize(Decimal("0.01"))
+    if value == 0 or abs(value) >= Decimal("1e12"):
+        raise ValueError(f"amount “{raw}” is out of range")
+    return value
 
 
-@db.atomic
-def load(user, raw: bytes, account: Account) -> dict:
+def parse_datetime(raw: str, zone) -> datetime:
+    try:
+        value = datetime.fromisoformat(raw.strip())
+    except ValueError:
+        value = datetime.combine(parse_date(raw), time.min)
+    if value.tzinfo is None:
+        local = value.replace(tzinfo=zone)
+        if local.astimezone(UTC).astimezone(zone).replace(tzinfo=None) != value:
+            raise ValueError("That time does not exist in your time zone.")
+        value = local
+    return value.astimezone(UTC)
+
+
+def read_rows(raw: bytes, required: set[str]):
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         text = raw.decode("cp1252", errors="replace")
     reader = csv.DictReader(io.StringIO(text))
     reader.fieldnames = [(h or "").strip().lower() for h in reader.fieldnames or []]
-    missing = {"date", "payee", "amount"} - set(reader.fieldnames)
+    missing = required - set(reader.fieldnames)
     if missing:
         raise CsvProblem(f"The file needs these columns: {', '.join(sorted(missing))}.")
+    for line, row in enumerate(reader, start=2):
+        if line > MAX_ROWS + 1:
+            raise CsvProblem(f"Import up to {MAX_ROWS:,} rows at a time.")
+        yield line, row
 
+
+@db.atomic
+def load(user, raw: bytes, account: Account) -> dict:
     accounts = {a.name.lower(): a for a in Account.objects.filter(user=user)}
     categories = {c.name.lower(): c for c in Category.objects.filter(user=user)}
     # New rows without a category take the one last used for that payee.
@@ -83,9 +107,7 @@ def load(user, raw: bytes, account: Account) -> dict:
         Transaction.objects.filter(user=user).order_by().values_list("date", "payee", "amount", "account_id")
     )
     rows, errors, duplicates = [], [], 0
-    for line, row in enumerate(reader, start=2):
-        if line > MAX_ROWS + 1:
-            raise CsvProblem(f"Import up to {MAX_ROWS:,} rows at a time.")
+    for line, row in read_rows(raw, {"date", "payee", "amount"}):
         try:
             day, amount = parse_date(row["date"] or ""), parse_amount(row["amount"] or "")
             payee = (row["payee"] or "").strip()[:120]
@@ -111,6 +133,44 @@ def load(user, raw: bytes, account: Account) -> dict:
             )
         )
     Transaction.objects.bulk_create(rows, batch_size=500)
+    return result(rows, errors, duplicates)
+
+
+@db.atomic
+def load_orders(user, raw: bytes) -> dict:
+    zone = user_zone(user)
+    # Serialize imports for one owner so concurrent uploads see the same duplicates.
+    get_user_model().objects.select_for_update().get(pk=user.pk)
+    existing = Counter(
+        Order.objects.filter(user=user).order_by().values_list("placed_at", "customer_ref", "amount", "channel")
+    )
+    rows, errors, duplicates = [], [], 0
+    for line, row in read_rows(raw, {"placed_at", "customer", "amount"}):
+        try:
+            placed_at = parse_datetime(row["placed_at"] or "", zone)
+            amount = parse_amount(row["amount"] or "")
+            customer = (row["customer"] or "").strip()
+            channel = (row.get("channel") or "").strip() or "Direct"
+            if not customer or len(customer) > 40:
+                raise ValueError("Customer must be 1–40 characters.")
+            if len(channel) > 40:
+                raise ValueError("Channel can be up to 40 characters.")
+            if amount <= 0:
+                raise ValueError("Amount must be greater than zero.")
+        except (ValueError, OverflowError) as exc:
+            errors.append({"line": line, "problem": str(exc)})
+            continue
+        key = placed_at, customer, amount, channel
+        if existing[key]:
+            existing[key] -= 1
+            duplicates += 1
+        else:
+            rows.append(Order(user=user, placed_at=placed_at, customer_ref=customer, amount=amount, channel=channel))
+    Order.objects.bulk_create(rows, batch_size=500)
+    return result(rows, errors, duplicates)
+
+
+def result(rows, errors, duplicates):
     return {
         "imported": len(rows),
         "duplicates": duplicates,

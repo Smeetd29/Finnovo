@@ -34,13 +34,24 @@ export type Transaction = {
   has_receipt: boolean;
 };
 
-export type TransactionPage = {
+export type ResultPage<T> = {
   count: number;
   next: string | null;
   previous: string | null;
-  results: Transaction[];
+  results: T[];
+};
+
+export type TransactionPage = ResultPage<Transaction> & {
   money_in: number;
   money_out: number;
+};
+
+export type Order = {
+  id: number;
+  placed_at: string;
+  customer: string;
+  amount: number;
+  channel: string;
 };
 
 export type Day = { date: string; income: number; expenses: number };

@@ -6,7 +6,7 @@ import { Suspense, useDeferredValue, useEffect, useState } from "react";
 
 import { Choice, ConfirmDialog, type Option } from "@/components/app/form";
 import { Empty, Loaded, Page, Panel, Tag } from "@/components/app/page";
-import { ImportDialog } from "@/components/transactions/import-dialog";
+import { ImportDialog } from "@/components/app/import-dialog";
 import { TransactionDialog } from "@/components/transactions/transaction-dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -261,7 +261,7 @@ function Transactions() {
         accounts={accounts.data ?? []}
         categories={categories.data ?? []}
       />
-      <ImportDialog open={importing} onClose={() => setImporting(false)} accounts={accountOptions} />
+      <ImportDialog open={importing} onClose={() => setImporting(false)} resource="transactions" accounts={accountOptions} />
       <ConfirmDialog
         open={removing !== null}
         title={removing?.length === 1 ? "Delete this transaction?" : `Delete ${removing?.length} transactions?`}

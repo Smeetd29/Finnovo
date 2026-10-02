@@ -16,31 +16,46 @@ type Result = {
   errors: { line: number; problem: string }[];
 };
 
-export function ImportDialog({ open, onClose, accounts }: { open: boolean; onClose: () => void; accounts: Option[] }) {
+export function ImportDialog({
+  open, onClose, accounts, resource,
+}: {
+  open: boolean;
+  onClose: () => void;
+  accounts?: Option[];
+  resource: "transactions" | "orders";
+}) {
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
       <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Import transactions</DialogTitle>
+          <DialogTitle>Import {resource}</DialogTitle>
           <DialogDescription>
-            A CSV with the columns date, payee and amount. Category, account and notes are optional. Money out is negative.
+            {resource === "orders"
+              ? "Use the columns placed_at, customer and amount. Channel defaults to Direct. Use YYYY-MM-DD or YYYY-MM-DD HH:MM in your time zone. Orders do not create transactions."
+              : "A CSV with the columns date, payee and amount. Category, account and notes are optional. Money out is negative."}
           </DialogDescription>
         </DialogHeader>
-        <Form accounts={accounts} onClose={onClose} />
+        {open ? <Form accounts={accounts} onClose={onClose} resource={resource} /> : null}
       </DialogContent>
     </Dialog>
   );
 }
 
-function Form({ accounts, onClose }: { accounts: Option[]; onClose: () => void }) {
-  const [account, setAccount] = useState(accounts[0]?.value ?? "");
+function Form({
+  accounts, onClose, resource,
+}: {
+  accounts?: Option[];
+  onClose: () => void;
+  resource: "transactions" | "orders";
+}) {
+  const [account, setAccount] = useState(accounts?.[0]?.value ?? "");
   const [file, setFile] = useState<File | null>(null);
   const load = useChange(
     () => {
       const body = new FormData();
-      body.set("account", account);
+      if (accounts) body.set("account", account);
       body.set("file", file!);
-      return api.post<Result>("transactions/import", body);
+      return api.post<Result>(`${resource}/import`, body);
     },
     { quiet: true },
   );
@@ -82,9 +97,11 @@ function Form({ accounts, onClose }: { accounts: Option[]; onClose: () => void }
       <Field label="File" error={load.error?.fields.file}>
         {(p) => <Input {...p} type="file" accept=".csv,text/csv" required onChange={(e) => setFile(e.target.files?.[0] ?? null)} />}
       </Field>
-      <Field label="Account" hint="Used for rows that don't name one." error={load.error?.fields.account}>
-        {(p) => <Choice {...p} value={account} onChange={setAccount} options={accounts} />}
-      </Field>
+      {accounts ? (
+        <Field label="Account" hint="Used for rows that don't name one." error={load.error?.fields.account}>
+          {(p) => <Choice {...p} value={account} onChange={setAccount} options={accounts} />}
+        </Field>
+      ) : null}
       {load.error && !Object.keys(load.error.fields).length ? (
         <p role="alert" className="text-sm text-critical">
           {load.error.message}

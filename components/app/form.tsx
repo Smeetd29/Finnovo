@@ -88,7 +88,7 @@ export function Choice({
 export type FieldSpec = {
   name: string;
   label: string;
-  type?: "text" | "money" | "number" | "date" | "select";
+  type?: "text" | "money" | "number" | "date" | "datetime-local" | "select";
   options?: Option[];
   hint?: string;
   placeholder?: string;
@@ -185,7 +185,7 @@ function RecordForm({
               ) : (
                 <Input
                   {...props}
-                  type={f.type === "date" ? "date" : f.type === "money" || f.type === "number" ? "number" : "text"}
+                  type={f.type === "money" ? "number" : f.type ?? "text"}
                   step={f.type === "money" ? "0.01" : "any"}
                   inputMode={f.type === "money" || f.type === "number" ? "decimal" : undefined}
                   value={values[f.name] ?? ""}

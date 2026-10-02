@@ -1,4 +1,5 @@
 from datetime import date as date_type
+from decimal import Decimal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.conf import settings
@@ -11,11 +12,14 @@ from .models import (
     Customer,
     Goal,
     Invoice,
+    Order,
     Product,
     Profile,
     Transaction,
     VendorOffer,
 )
+from .services.common import user_zone
+from .services.csv_io import parse_datetime
 
 CURRENCIES = ("USD", "EUR", "GBP", "INR", "CAD", "AUD", "JPY", "SGD", "AED")
 
@@ -69,6 +73,30 @@ class CategorySerializer(UniqueNameMixin, serializers.ModelSerializer):
     class Meta:
         model = Category
         fields = ["id", "name", "monthly_budget"]
+
+
+class OrderDateTimeField(serializers.DateTimeField):
+    def to_internal_value(self, value):
+        if not isinstance(value, str) or len(value) > 50:
+            raise serializers.ValidationError("Enter a date or date and time.")
+        try:
+            return parse_datetime(value, user_zone(self.context["request"].user))
+        except (ValueError, OverflowError) as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+
+
+class OrderSerializer(serializers.ModelSerializer):
+    placed_at = OrderDateTimeField()
+    customer = serializers.CharField(source="customer_ref", max_length=40)
+    channel = serializers.CharField(max_length=40, default="Direct", allow_blank=True)
+
+    class Meta:
+        model = Order
+        fields = ["id", "placed_at", "customer", "amount", "channel"]
+        extra_kwargs = {"amount": {"min_value": Decimal("0.01")}}
+
+    def validate_channel(self, value):
+        return value or "Direct"
 
 
 class TransactionSerializer(serializers.ModelSerializer):
