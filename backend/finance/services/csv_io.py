@@ -8,6 +8,7 @@ from django.contrib.auth import get_user_model
 from django.db import transaction as db
 
 from ..models import Account, Category, Order, Transaction
+from .categorizing import Categorizer
 from .common import user_zone
 
 MAX_ROWS = 5000
@@ -96,13 +97,7 @@ def read_rows(raw: bytes, required: set[str]):
 def load(user, raw: bytes, account: Account) -> dict:
     accounts = {a.name.lower(): a for a in Account.objects.filter(user=user)}
     categories = {c.name.lower(): c for c in Category.objects.filter(user=user)}
-    # New rows without a category take the one last used for that payee.
-    habits = {
-        payee.lower(): cid
-        for payee, cid in Transaction.objects.filter(user=user, category__isnull=False)
-        .order_by("date", "id")
-        .values_list("payee", "category_id")
-    }
+    matcher = Categorizer(user)
     existing = Counter(
         Transaction.objects.filter(user=user).order_by().values_list("date", "payee", "amount", "account_id")
     )
@@ -128,7 +123,7 @@ def load(user, raw: bytes, account: Account) -> dict:
         rows.append(
             Transaction(
                 user=user, account=target, date=day, payee=payee, amount=amount,
-                category_id=categories[name.lower()].id if name else habits.get(payee.lower()),
+                category_id=categories[name.lower()].id if name else matcher.find(payee),
                 notes=(row.get("notes") or "").strip()[:300],
             )
         )

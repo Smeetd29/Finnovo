@@ -12,8 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api } from "@/lib/api";
-import { isoDay } from "@/lib/dates";
-import { useChange, useMoney } from "@/lib/hooks";
+import { useChange, useMoney, useSession } from "@/lib/hooks";
 import type { Account, Category, Transaction } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -21,6 +20,7 @@ type Props = {
   target: Transaction | "new" | null;
   onClose: () => void;
   onDelete: (id: number) => void;
+  onCategoryChanged: (row: Transaction) => void;
   accounts: Account[];
   categories: Category[];
 };
@@ -42,13 +42,14 @@ export function TransactionDialog(props: Props) {
 
 type Scan = { payee: string; date: string | null; total: string | null; category: number | null };
 
-function Form({ existing, onClose, onDelete, accounts, categories }: Props & { existing: Transaction | null }) {
+function Form({ existing, onClose, onDelete, onCategoryChanged, accounts, categories }: Props & { existing: Transaction | null }) {
   const money = useMoney();
+  const timeZone = useSession().data?.user?.timezone ?? "UTC";
   const [out, setOut] = useState(existing ? existing.amount < 0 : true);
   const [form, setForm] = useState({
     payee: existing?.payee ?? "",
     amount: existing ? String(Math.abs(existing.amount)) : "",
-    date: existing?.date ?? isoDay(new Date()),
+    date: existing?.date ?? new Date().toLocaleDateString("sv-SE", { timeZone }),
     account: String(existing?.account ?? accounts[0]?.id ?? ""),
     category: String(existing?.category ?? "none"),
     notes: existing?.notes ?? "",
@@ -91,8 +92,16 @@ function Form({ existing, onClose, onDelete, accounts, categories }: Props & { e
       } else if (dropReceipt) {
         await api.delete(`transactions/${row.id}/receipt`);
       }
+      return row;
     },
-    { success: existing ? "Transaction updated" : "Transaction added", quiet: true, onDone: onClose },
+    {
+      success: existing ? "Transaction updated" : "Transaction added",
+      quiet: true,
+      onDone: (row) => {
+        if (existing && row.category !== existing.category) onCategoryChanged(row);
+        onClose();
+      },
+    },
   );
 
   const scan = async () => {

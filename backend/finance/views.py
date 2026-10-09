@@ -19,8 +19,8 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from . import serializers as s
-from .models import Bill, Category, Customer, Goal, Invoice, Order, Product, Transaction, VendorOffer
-from .services import alerts, analytics, csv_io, demo, forecast, market, pricing
+from .models import Bill, Category, CategoryRule, Customer, Goal, Invoice, Order, Product, Transaction, VendorOffer
+from .services import alerts, analytics, categorizing, csv_io, demo, forecast, market, pricing
 from .services.common import profile_for, user_today
 
 User = get_user_model()
@@ -192,6 +192,11 @@ class CategoryViewSet(OwnedViewSet):
     serializer_class = s.CategorySerializer
 
 
+class CategoryRuleViewSet(OwnedViewSet):
+    model = CategoryRule
+    serializer_class = s.CategoryRuleSerializer
+
+
 class Page(PageNumberPagination):
     page_size = 25
     page_size_query_param = "page_size"
@@ -277,7 +282,26 @@ class TransactionViewSet(OwnedViewSet):
         flows = self.get_queryset().filter(is_transfer=False).order_by()
         response.data["money_in"] = flows.filter(amount__gt=0).aggregate(t=Sum("amount"))["t"] or 0
         response.data["money_out"] = -(flows.filter(amount__lt=0).aggregate(t=Sum("amount"))["t"] or 0)
+        response.data["uncategorized"] = categorizing.uncategorized(request.user).count()
         return response
+
+    @action(detail=False, methods=["post"])
+    def categorize(self, request):
+        return Response(categorizing.apply(request.user))
+
+    class BulkCategoryInput(serializers.Serializer):
+        ids = serializers.ListField(child=serializers.IntegerField(min_value=1), allow_empty=False, max_length=500)
+        category = s.OwnedField(queryset=Category.objects.all())
+
+    @action(detail=False, methods=["post"], url_path="bulk-categorize")
+    def bulk_categorize(self, request):
+        data = self.BulkCategoryInput(data=request.data, context=self.get_serializer_context())
+        data.is_valid(raise_exception=True)
+        category = data.validated_data["category"]
+        changed = self.get_queryset().filter(
+            pk__in=data.validated_data["ids"], is_transfer=False,
+        ).exclude(category=category).update(category=category)
+        return Response({"changed": changed})
 
     @db.atomic
     def perform_destroy(self, instance):
@@ -363,11 +387,14 @@ class SettleMixin:
         data.is_valid(raise_exception=True)
         row.paid_on = data.validated_data.get("paid_on") or user_today(request.user)
         row.save(update_fields=["paid_on"])
-        payee, category = self.describe(row)
+        payee, category_name = self.describe(row)
+        category_id = Category.objects.filter(
+            user=request.user, name__iexact=category_name
+        ).values_list("id", flat=True).first()
         Transaction.objects.create(
             user=request.user,
             account=data.validated_data["account"],
-            category=Category.objects.filter(user=request.user, name__iexact=category).first(),
+            category_id=category_id or categorizing.Categorizer(request.user).find(payee),
             date=row.paid_on,
             payee=payee,
             amount=self.sign * row.amount,

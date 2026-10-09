@@ -6,6 +6,7 @@ from . import views
 router = SimpleRouter(trailing_slash=False)
 router.register("accounts", views.AccountViewSet, "account")
 router.register("categories", views.CategoryViewSet, "category")
+router.register("category-rules", views.CategoryRuleViewSet, "category-rule")
 router.register("transactions", views.TransactionViewSet, "transaction")
 router.register("orders", views.OrderViewSet, "order")
 router.register("goals", views.GoalViewSet, "goal")

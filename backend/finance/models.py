@@ -92,6 +92,25 @@ class Transaction(Owned):
         indexes = [models.Index(fields=["user", "date"])]
 
 
+class CategoryRule(Owned):
+    match_text = models.CharField(max_length=120)
+    normalized_text = models.CharField(max_length=360, editable=False)
+    category = models.ForeignKey(Category, on_delete=models.CASCADE, related_name="rules")
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.UniqueConstraint(fields=["user", "normalized_text"], name="unique_category_rule_text"),
+        ]
+
+    def save(self, *args, **kwargs):
+        self.match_text = self.match_text.strip()
+        self.normalized_text = self.match_text.casefold()
+        if kwargs.get("update_fields") is not None and "match_text" in kwargs["update_fields"]:
+            kwargs["update_fields"] = {*kwargs["update_fields"], "normalized_text"}
+        return super().save(*args, **kwargs)
+
+
 class Goal(Owned):
     title = models.CharField(max_length=120)
     description = models.CharField(max_length=500, blank=True)

@@ -1,12 +1,13 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, Download, Paperclip, Pencil, Plus, Search, Trash2, Upload } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Paperclip, Pencil, Plus, Search, Tags, Trash2, Upload } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useDeferredValue, useEffect, useState } from "react";
 
-import { Choice, ConfirmDialog, type Option } from "@/components/app/form";
-import { Empty, Loaded, Page, Panel, Tag } from "@/components/app/page";
+import { Choice, ConfirmDialog, RecordDialog, type Option } from "@/components/app/form";
 import { ImportDialog } from "@/components/app/import-dialog";
+import { Empty, Loaded, Page, Panel, Tag } from "@/components/app/page";
+import { CategoryRulesDialog, type RuleSuggestion } from "@/components/transactions/category-rules-dialog";
 import { TransactionDialog } from "@/components/transactions/transaction-dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -46,6 +47,9 @@ function Transactions() {
   const [importing, setImporting] = useState(false);
   const [removing, setRemoving] = useState<number[] | null>(null);
   const [receipt, setReceipt] = useState<Transaction | null>(null);
+  const [bulkTarget, setBulkTarget] = useState<Transaction[] | null>(null);
+  const [rules, setRules] = useState<RuleSuggestion | "list" | null>(null);
+  const [suggestions, setSuggestions] = useState<RuleSuggestion[]>([]);
 
   const accounts = useApi<Account[]>("accounts");
   const categories = useApi<Category[]>("categories");
@@ -73,6 +77,31 @@ function Transactions() {
       setSelected(new Set());
     },
   });
+  const categorize = useChange(() => api.post<{ changed: number; remaining: number }>("transactions/categorize"), {
+    success: ({ changed, remaining }) => `${changed} categorized. ${remaining} still uncategorized.`,
+  });
+  const bulkCategorize = useChange(async ({ targets, category }: { targets: Transaction[]; category: number }) => {
+    const { changed } = await api.post<{ changed: number }>("transactions/bulk-categorize", {
+      ids: targets.map((t) => t.id), category,
+    });
+    const payees = new Map<string, RuleSuggestion>();
+    if (changed) {
+      for (const t of targets) {
+        if (!t.is_transfer && t.category !== category) {
+          payees.set(t.payee.toLowerCase(), { match_text: t.payee, category });
+        }
+      }
+    }
+    return { changed, suggestions: [...payees.values()] };
+  }, {
+    quiet: true,
+    success: ({ changed }) => `${changed} categorized`,
+    onDone: (result) => {
+      setSuggestions(result.suggestions);
+      setBulkTarget(null);
+      setSelected(new Set());
+    },
+  });
 
   const accountOptions = named(accounts.data);
   const noAccounts = accounts.data?.length === 0;
@@ -83,6 +112,12 @@ function Transactions() {
       title="Transactions"
       actions={
         <>
+          {(rows.data?.uncategorized ?? 0) > 0 ? (
+            <Button variant="outline" disabled={categorize.isPending} onClick={() => categorize.mutate(undefined)}>
+              Categorize
+            </Button>
+          ) : null}
+          <Button variant="outline" onClick={() => setRules("list")}><Tags aria-hidden /> Rules</Button>
           <Button variant="outline" asChild>
             <a href={`/api/transactions/export${query(active)}`} download>
               <Download aria-hidden /> Export
@@ -97,6 +132,17 @@ function Transactions() {
         </>
       }
     >
+      {suggestions.length ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card p-3">
+          {suggestions.map((suggestion) => (
+            <Button key={suggestion.match_text} variant="outline" size="sm" className="h-auto max-w-full whitespace-normal text-left"
+              onClick={() => setRules(suggestion)}>
+              Always use this for {suggestion.match_text}
+            </Button>
+          ))}
+          <Button variant="ghost" size="sm" onClick={() => setSuggestions([])}>Dismiss</Button>
+        </div>
+      ) : null}
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative w-full sm:w-64">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
@@ -157,9 +203,19 @@ function Transactions() {
                 {selected.size ? (
                   <>
                     <span className="font-medium">{selected.size} selected</span>
-                    <Button variant="outline" size="sm" onClick={() => setRemoving([...selected])}>
-                      <Trash2 aria-hidden /> Delete
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button variant="outline" size="sm"
+                        disabled={!categories.data?.length || !data.results.some((t) => selected.has(t.id) && !t.is_transfer)}
+                        onClick={() => {
+                          bulkCategorize.reset();
+                          setBulkTarget(data.results.filter((t) => selected.has(t.id) && !t.is_transfer));
+                        }}>
+                        Set category
+                      </Button>
+                      <Button variant="outline" size="sm" onClick={() => setRemoving([...selected])}>
+                        <Trash2 aria-hidden /> Delete
+                      </Button>
+                    </div>
                   </>
                 ) : (
                   <p className="text-muted-foreground">
@@ -258,10 +314,31 @@ function Transactions() {
           setEditing(null);
           setRemoving([id]);
         }}
+        onCategoryChanged={(row) => {
+          if (row.category && !row.is_transfer) setSuggestions([{ match_text: row.payee, category: row.category }]);
+        }}
         accounts={accounts.data ?? []}
         categories={categories.data ?? []}
       />
       <ImportDialog open={importing} onClose={() => setImporting(false)} resource="transactions" accounts={accountOptions} />
+      <RecordDialog
+        open={bulkTarget !== null}
+        onClose={() => setBulkTarget(null)}
+        title="Set category"
+        fields={[{ name: "category", label: "Category", type: "select", options: named(categories.data) }]}
+        initial={{}}
+        submitLabel="Set category"
+        error={bulkCategorize.error}
+        busy={bulkCategorize.isPending}
+        onSubmit={(values) => bulkCategorize.mutate({ targets: bulkTarget!, category: Number(values.category) })}
+      />
+      <CategoryRulesDialog
+        open={rules !== null}
+        onClose={() => setRules(null)}
+        categories={categories.data ?? []}
+        suggestion={rules === "list" ? null : rules}
+        onSaved={(saved) => setSuggestions((current) => current.filter((s) => s.match_text !== saved.match_text))}
+      />
       <ConfirmDialog
         open={removing !== null}
         title={removing?.length === 1 ? "Delete this transaction?" : `Delete ${removing?.length} transactions?`}

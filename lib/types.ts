@@ -19,6 +19,7 @@ export type Account = {
 };
 
 export type Category = { id: number; name: string; monthly_budget: number };
+export type CategoryRule = { id: number; match_text: string; category: number };
 
 export type Transaction = {
   id: number;
@@ -44,6 +45,7 @@ export type ResultPage<T> = {
 export type TransactionPage = ResultPage<Transaction> & {
   money_in: number;
   money_out: number;
+  uncategorized: number;
 };
 
 export type Order = {

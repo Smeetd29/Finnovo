@@ -172,15 +172,14 @@ def transaction_args(engine, user, text: str) -> dict:
         "properties": {
             "payee": {"type": "string", "maxLength": 60},
             "direction": {"enum": ["paid", "received"]},
-            "category": {"enum": [*categories, "None"]},
         },
-        "required": ["payee", "direction", "category"],
+        "required": ["payee", "direction"],
     }
     found = engine.choose(
         [
             {"role": "system", "content": "Fill in the payment the user describes. payee is the shop, person or company only, copied from the message."},
             {"role": "user", "content": "I paid 12.50 at City Parking today"},
-            {"role": "assistant", "content": '{"payee": "City Parking", "direction": "paid", "category": "None"}'},
+            {"role": "assistant", "content": '{"payee": "City Parking", "direction": "paid"}'},
             {"role": "user", "content": text[:500]},
         ],
         schema,
@@ -188,9 +187,7 @@ def transaction_args(engine, user, text: str) -> dict:
     payee = str(found.get("payee") or "").strip(" .\"'")
     if not payee or not re.search(rf"(?<!\w){re.escape(payee)}(?!\w)", text, re.I):
         raise Ask("Who was the payment to or from?")
-    # What this payee was filed under last time beats a guess.
-    last = Transaction.objects.filter(user=user, payee__iexact=payee, category__isnull=False).select_related("category", "account").first()
-    category = category or (last.category.name if last else found.get("category"))
+    last = Transaction.objects.filter(user=user, payee__iexact=payee, is_transfer=False).select_related("account").first()
     received = bool(re.search(
         r"\b(?:received|got paid|paid me|refund(?:ed)?|deposit(?:ed)?|earned|sold)\b"
         r"|\bgot\s+[$€£₹]?\s*\d.+\bfrom\b", text.lower()

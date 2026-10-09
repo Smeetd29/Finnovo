@@ -10,7 +10,7 @@ from django.test import TestCase, override_settings
 from PIL import Image
 from rest_framework.test import APIClient
 
-from finance.models import Account, Bill, Category, Customer, Invoice, Order, Transaction
+from finance.models import Account, Bill, Category, CategoryRule, Customer, Invoice, Order, Transaction
 from finance.services import demo
 from finance.services.common import user_today
 
@@ -265,6 +265,87 @@ class OrderTests(ApiCase):
         }, format="json")
         self.assertEqual(response.status_code, 400)
         self.assertIn("placed_at", response.json())
+
+
+class CategorizationTests(ApiCase):
+    def setUp(self):
+        super().setUp()
+        self.goods = Category.objects.create(user=self.user, name="Goods")
+        self.office = Category.objects.create(user=self.user, name="Office")
+
+    def create(self, payee, **fields):
+        return self.client.post("/api/transactions", {
+            "account": self.account.id, "date": self.today.isoformat(), "payee": payee, "amount": "-15", **fields,
+        }, format="json")
+
+    def rule(self, text, category):
+        return self.client.post("/api/category-rules", {"match_text": text, "category": category.id}, format="json")
+
+    def test_create_and_import_use_explicit_longest_rule_then_history(self):
+        self.add(-10, 2, "Central Market", category=self.food)
+        self.add(-10, 1, "Café", category=self.food)
+        self.add(-10, 0, "CAFÉ", category=self.goods)
+        self.add(-10, 0, "Café", category=self.office, is_transfer=True)
+        self.assertEqual(self.rule("MARKET", self.goods).status_code, 201)
+        self.assertEqual(self.rule("central market", self.office).status_code, 201)
+        self.assertEqual(self.create("Central Market", category=self.food.id).json()["category"], self.food.id)
+        self.assertEqual(self.create("CENTRAL Market").json()["category"], self.office.id)
+        self.assertEqual(self.create("café", category=None).json()["category"], self.goods.id)
+        self.assertIsNone(self.create("Central Market", is_transfer=True).json()["category"])
+        raw = (
+            f"date,payee,amount,category\n{self.today},Central Market,-1,Food\n"
+            f"{self.today},Central Market,-2,\n{self.today},Other Market,-3,\n{self.today},cAFé,-4,\n"
+        )
+        file = SimpleUploadedFile("transactions.csv", raw.encode())
+        response = self.client.post("/api/transactions/import", {"file": file, "account": self.account.id}, format="multipart")
+        self.assertEqual(response.json()["imported"], 4)
+        self.assertEqual(
+            dict(Transaction.objects.filter(user=self.user, amount__in=[-1, -2, -3, -4]).values_list("amount", "category_id")),
+            {-1: self.food.id, -2: self.office.id, -3: self.goods.id, -4: self.goods.id},
+        )
+
+    def test_categorize_does_not_overwrite_or_touch_transfers_or_other_owners(self):
+        self.rule("Market", self.office)
+        existing = self.add(-1, payee="Market", category=self.food)
+        missing = self.add(-2, payee="Market")
+        transfer = self.add(-3, payee="Market", is_transfer=True)
+        self.add(-4, payee="Unknown")
+        other = Account.objects.create(user=self.other, name="Checking")
+        private = Transaction.objects.create(user=self.other, account=other, date=self.today, amount=-10, payee="Market")
+        self.assertEqual(self.client.get("/api/transactions?q=market").json()["uncategorized"], 2)
+        self.assertEqual(self.client.post("/api/transactions/categorize").json(), {"changed": 1, "remaining": 1})
+        for row, category in [(existing, self.food.id), (missing, self.office.id), (transfer, None), (private, None)]:
+            row.refresh_from_db()
+            self.assertEqual(row.category_id, category)
+        self.assertEqual(self.client.post("/api/transactions/categorize").json(), {"changed": 0, "remaining": 1})
+        self.assertEqual(self.client.post("/api/transactions/bulk-categorize", {
+            "ids": [missing.id, private.id, transfer.id], "category": self.goods.id,
+        }, format="json").json(), {"changed": 1})
+        private.refresh_from_db()
+        transfer.refresh_from_db()
+        self.assertIsNone(private.category_id)
+        self.assertIsNone(transfer.category_id)
+
+    def test_rules_are_unique_per_owner_and_foreign_categories_are_rejected(self):
+        row = self.rule(" Straße ", self.office)
+        self.assertEqual(row.status_code, 201)
+        pk = row.json()["id"]
+        self.assertIn("match_text", self.rule("STRASSE", self.goods).json())
+        other_cat = Category.objects.create(user=self.other, name="Private")
+        CategoryRule.objects.create(user=self.other, match_text="STRASSE", category=other_cat)
+        self.assertEqual(len(self.client.get("/api/category-rules").json()), 1)
+        other = APIClient()
+        other.force_authenticate(self.other)
+        self.assertEqual(other.get(f"/api/category-rules/{pk}").status_code, 404)
+        self.assertEqual(other.delete(f"/api/category-rules/{pk}").status_code, 404)
+        self.assertIn("category", self.rule("Foreign", other_cat).json())
+        self.assertIn("category", self.create("Foreign", category=other_cat.id).json())
+        row = self.add(-2)
+        r = self.client.post("/api/transactions/bulk-categorize", {"ids": [row.id], "category": other_cat.id}, format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("category", r.json())
+        self.assertEqual(self.client.patch(f"/api/category-rules/{pk}", {"category": self.goods.id}).status_code, 200)
+        self.assertEqual(self.client.delete(f"/api/category-rules/{pk}").status_code, 204)
 
 
 class ReportTests(ApiCase):

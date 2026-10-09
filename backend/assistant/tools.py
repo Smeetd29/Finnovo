@@ -17,8 +17,8 @@ from django.core.serializers.json import DjangoJSONEncoder
 from django.db.models import Q, Sum
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from finance.models import Goal, Transaction
-from finance.services import analytics, forecast, market, pricing
+from finance.models import Category, Goal, Transaction
+from finance.services import analytics, categorizing, forecast, market, pricing
 from finance.services.common import user_today
 
 from . import actions
@@ -251,6 +251,9 @@ def plain(value: Decimal) -> str:
 def propose_transaction(chat, args: NewTransaction):
     account = actions.account_named(chat.user, args.account)
     category = actions.category_named(chat.user, args.category) if args.category else None
+    if category is None:
+        inferred = categorizing.Categorizer(chat.user).find(args.payee)
+        category = Category.objects.filter(user=chat.user, pk=inferred).first() if inferred else None
     day = args.day or user_today(chat.user)
     return Proposed(
         actions.propose(

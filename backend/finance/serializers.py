@@ -3,12 +3,14 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.conf import settings
+from django.db import IntegrityError, transaction as db
 from rest_framework import serializers
 
 from .models import (
     Account,
     Bill,
     Category,
+    CategoryRule,
     Customer,
     Goal,
     Invoice,
@@ -18,6 +20,7 @@ from .models import (
     Transaction,
     VendorOffer,
 )
+from .services.categorizing import Categorizer
 from .services.common import user_zone
 from .services.csv_io import parse_datetime
 
@@ -75,6 +78,32 @@ class CategorySerializer(UniqueNameMixin, serializers.ModelSerializer):
         fields = ["id", "name", "monthly_budget"]
 
 
+class CategoryRuleSerializer(serializers.ModelSerializer):
+    category = OwnedField(queryset=Category.objects.all())
+
+    class Meta:
+        model = CategoryRule
+        fields = ["id", "match_text", "category"]
+
+    def validate_match_text(self, value):
+        rules = CategoryRule.objects.filter(user=self.context["request"].user, normalized_text=value.casefold())
+        if self.instance:
+            rules = rules.exclude(pk=self.instance.pk)
+        if rules.exists():
+            raise serializers.ValidationError("You already have a rule for this text.")
+        return value
+
+    def save(self, **kwargs):
+        try:
+            with db.atomic():
+                return super().save(**kwargs)
+        except IntegrityError:
+            # Another request can create the same rule after validation.
+            if self.validated_data.get("match_text"):
+                self.validate_match_text(self.validated_data["match_text"])
+            raise
+
+
 class OrderDateTimeField(serializers.DateTimeField):
     def to_internal_value(self, value):
         if not isinstance(value, str) or len(value) > 50:
@@ -115,6 +144,13 @@ class TransactionSerializer(serializers.ModelSerializer):
 
     def get_has_receipt(self, obj) -> bool:
         return bool(obj.receipt)
+
+    def create(self, validated_data):
+        if not validated_data.get("category") and not validated_data.get("is_transfer"):
+            category_id = Categorizer(validated_data["user"]).find(validated_data["payee"])
+            validated_data.pop("category", None)
+            validated_data["category_id"] = category_id
+        return super().create(validated_data)
 
     def validate_amount(self, value):
         if value == 0:
