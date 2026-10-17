@@ -26,6 +26,8 @@ urlpatterns = [
     path("profile", views.ProfileView.as_view()),
     path("sample-data", views.SampleDataView.as_view()),
     path("summary", views.SummaryView.as_view()),
+    path("reports/monthly", views.MonthlyReportView.as_view()),
+    path("reports/monthly/export", views.MonthlyReportView.as_view(download=True)),
     path("budgets", views.BudgetView.as_view()),
     path("forecast", views.ForecastView.as_view()),
     path("alerts", views.AlertsView.as_view()),

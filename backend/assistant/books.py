@@ -1,5 +1,7 @@
 """The user's figures as plain sentences, one topic at a time, for small models."""
 
+from datetime import date
+
 from django.db.models import Q, Sum
 
 from finance.models import Goal, Transaction
@@ -104,6 +106,26 @@ class Books:
             verb = "paid" if t.amount < 0 else "received from"
             lines.append(f"- {t.date}: {verb} {t.payee} {self.money(abs(t.amount))}{f' ({t.category.name})' if t.category else ''}")
         return lines if rows.exists() else lines[:1]
+
+    def report(self, months):
+        report = analytics.monthly_report(self.user, months)
+        active = [row for row in report["months"] if row["income"] or row["spending"]]
+        if not active:
+            return [f"No income or spending in the last {months} months."]
+        complete = [row for row in active if not row["incomplete"]]
+        period_name = lambda row: date.fromisoformat(row["month"] + "-01").strftime("%B %Y")
+        if complete:
+            best = max(complete, key=lambda row: row["net"])
+            lines = [f"Highest net among completed months with activity: {period_name(best)}, {self.money(best['net'])}."]
+        else:
+            lines = ["No completed month in this period has income or spending."]
+        for row in reversed(active):
+            status = " (incomplete)" if row["incomplete"] else ""
+            lines.append(
+                f"{period_name(row)}{status}: income {self.money(row['income'])}, "
+                f"spending {self.money(row['spending'])}, net {self.money(row['net'])}."
+            )
+        return lines
 
     def goals(self):
         rows = Goal.objects.filter(user=self.user)[:12]

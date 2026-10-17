@@ -18,6 +18,7 @@ from .engines import EngineError
 
 READS = {
     "spending": "income, revenue, profit, or where money went over a period",
+    "report": "monthly reports, comparing months, best or worst month for net income",
     "transactions": "payments to or from one shop, person or category",
     "budgets": "budget limits, over or under budget",
     "forecast": "future cash, cash floor, bills to pay, invoices owed by customers",
@@ -46,6 +47,7 @@ EXAMPLES = [
 ]
 LABELS = {
     "spending": "Reading your income and spending", "transactions": "Searching transactions",
+    "report": "Reading your monthly report",
     "budgets": "Checking budgets", "forecast": "Projecting cash flow", "goals": "Looking at goals",
     "products": "Checking products and vendors", "customers": "Studying customer orders",
     "news": "Reading market news", "overall": "Reading your overview", "other": "Checking your cash",
@@ -80,6 +82,8 @@ def topics(user, text: str) -> dict[str, str]:
         options = dict(READS) | OTHER
         if re.search(r"\bstock markets?\b|\bmarkets? (?:today|news)\b|\bheadlines?\b", low):
             return {"news": READS["news"]}
+        if re.search(r"\bmonthly reports?\b|\b(?:best|worst|most profitable|strongest|weakest) months?\b|\bwhich month\b.*\b(?:most|least|highest|lowest)\b|\bmonth[- ](?:by[- ]month|over[- ]month)\b", low):
+            return {"report": READS["report"]}
         if re.search(r"\b(?:reorder\w*|restock\w*|vendors?|suppliers?|prices?|inventory)\b|\brunning out of\b|\bin stock\b", low):
             return {"products": READS["products"]}
         if re.search(r"\bbudgets?\b", low):
@@ -258,6 +262,8 @@ def look_up(user, topic: str, text: str, earlier: str = "") -> list[str]:
         return books.transactions(period or language.period(earlier, books.today), payee, category)
     if topic in ("spending", "budgets"):
         return getattr(books, topic)(period)
+    if topic == "report":
+        return books.report(6 if re.search(r"\b(?:6|six)\s+months\b", text, re.I) else 12)
     return getattr(books, topic)()
 
 

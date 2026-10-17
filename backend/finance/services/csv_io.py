@@ -39,6 +39,24 @@ def export(queryset):
     yield buffer.getvalue()
 
 
+def monthly_report_csv(report: dict) -> str:
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(["Month", "Income", "Spending", "Net", "Incomplete"])
+    months = report["months"]
+    for row in months:
+        writer.writerow([row["month"], row["income"], row["spending"], row["net"], "Yes" if row["incomplete"] else "No"])
+    totals = report["totals"]
+    writer.writerow(["Total", totals["income"], totals["spending"], totals["net"]])
+    writer.writerow([])
+    writer.writerow(["Spending category", *(row["month"] for row in months), "Total"])
+    for category in report["categories"]:
+        writer.writerow([
+            safe(category["name"]), *(category["months"].get(row["month"], 0) for row in months), category["total"],
+        ])
+    return buffer.getvalue()
+
+
 def parse_date(raw: str):
     for fmt in DATE_FORMATS:
         try:

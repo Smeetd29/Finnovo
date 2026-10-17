@@ -349,6 +349,40 @@ class CategorizationTests(ApiCase):
 
 
 class ReportTests(ApiCase):
+    def test_monthly_report_matches_summary_and_omits_transfers(self):
+        last_month = self.today.replace(day=1) - timedelta(days=1)
+        self.add(1000, category=self.food)
+        self.add(-30, category=self.food)
+        self.add(-45, (self.today - last_month).days)
+        self.add(-900, is_transfer=True)
+        self.add(111, -1)
+        for months in (6, 12):
+            with self.subTest(months=months):
+                report = self.client.get(f"/api/reports/monthly?months={months}").json()
+                start, end = report["range"]["from"], report["range"]["to"]
+                summary = self.client.get(f"/api/summary?start={start}&end={end}").json()
+                self.assertEqual(
+                    report["totals"], {"income": summary["income"], "spending": summary["expenses"], "net": summary["net"]},
+                )
+                self.assertEqual(report["totals"], {"income": 1000, "spending": 75, "net": 925})
+                self.assertEqual(len(report["months"]), months)
+                self.assertTrue(report["months"][-1]["incomplete"])
+                self.assertFalse(any(month["incomplete"] for month in report["months"][:-1]))
+                self.assertEqual({r["name"]: r["total"] for r in report["categories"]}, {"Food": 30, "Uncategorized": 45})
+        self.assertIn("months", self.client.get("/api/reports/monthly?months=7").json())
+
+    def test_monthly_report_csv_is_safe_and_private(self):
+        category = Category.objects.create(user=self.user, name="=SUM(1)")
+        self.add(-1, category=category)
+        body = self.client.get("/api/reports/monthly/export?months=6").content.decode()
+        self.assertIn("'=SUM(1)", body)
+        self.assertIn("Incomplete", body)
+        self.client.force_authenticate(self.other)
+        report = self.client.get("/api/reports/monthly?months=6").json()
+        self.assertEqual(report["categories"], [])
+        self.assertEqual(report["totals"]["spending"], 0)
+        self.assertNotIn("SUM(1)", self.client.get("/api/reports/monthly/export?months=6").content.decode())
+
     def test_summary_matches_ledger_and_ignores_transfers(self):
         self.add(1000, 3)
         self.add(-250, 2, category=self.food)

@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from django.db.models import DecimalField, F, OuterRef, Q, Subquery, Sum, Value
-from django.db.models.functions import Coalesce
+from django.db.models.functions import Coalesce, TruncMonth
 
 from ..models import Account, Category, Order, Transaction
 from .common import cents, pct_change, user_today, user_zone
@@ -114,6 +114,48 @@ def summary(user, start: date, end: date, account_id: int | None = None) -> dict
 
 def month_bounds(year: int, month: int) -> tuple[date, date]:
     return date(year, month, 1), date(year, month, calendar.monthrange(year, month)[1])
+
+
+def monthly_report(user, months: int) -> dict:
+    today = user_today(user)
+    dates, cursor = [], today.replace(day=1)
+    for _ in range(months):
+        dates.append(cursor)
+        cursor = (cursor - timedelta(days=1)).replace(day=1)
+    dates.reverse()
+    flows_by_month = flows(user, dates[0], today).order_by().annotate(month=TruncMonth("date"))
+    grouped = {
+        row["month"]: (row["income"] or ZERO, -(row["spent"] or ZERO))
+        for row in flows_by_month.values("month").annotate(
+            income=Sum("amount", filter=Q(amount__gt=0)),
+            spent=Sum("amount", filter=Q(amount__lt=0)),
+        )
+    }
+    periods = []
+    for month in dates:
+        income, spending = grouped.get(month, (ZERO, ZERO))
+        periods.append({
+            "month": month.strftime("%Y-%m"), "income": income, "spending": spending,
+            "net": income - spending, "incomplete": month == dates[-1],
+        })
+
+    amounts = defaultdict(dict)
+    for row in flows_by_month.filter(amount__lt=0).values("category_id", "month").annotate(spent=Sum("amount")):
+        amounts[row["category_id"]][row["month"].strftime("%Y-%m")] = -row["spent"]
+    names = dict(Category.objects.filter(user=user).values_list("id", "name"))
+    categories = sorted(
+        (
+            {"id": pk, "name": names.get(pk, "Uncategorized"), "months": values, "total": sum(values.values(), ZERO)}
+            for pk, values in amounts.items()
+        ),
+        key=lambda row: (-row["total"], row["name"].casefold(), row["id"] or 0),
+    )
+    return {
+        "range": {"from": dates[0], "to": today},
+        "months": periods,
+        "categories": categories,
+        "totals": {key: sum((row[key] for row in periods), ZERO) for key in ("income", "spending", "net")},
+    }
 
 
 def budgets(user, year: int, month: int) -> dict:

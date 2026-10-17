@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from django.test import SimpleTestCase
@@ -141,3 +141,13 @@ class GuidedTests(AssistantCase):
         self.assertIn({"type": "check", "figures": ["$900,000"]}, events)
         path = f"/api/assistant/conversations/{events[0]['conversation']['id']}"
         self.assertEqual(self.client.get(path).json()["messages"][-1]["unverified"], ["$900,000"])
+
+    def test_best_month_uses_completed_months_with_activity(self):
+        month = self.day.replace(day=1) - timedelta(days=1)
+        Transaction.objects.create(user=self.user, account=self.account, payee="Owner", amount=123, date=month)
+        Transaction.objects.create(user=self.user, account=self.account, payee="Owner", amount=999, date=self.day)
+        engine = FakeEngine()
+        events = self.send(engine, "What was my best month?")
+        self.assertEqual(next(e["label"] for e in events if e["type"] == "step"), "Reading your monthly report")
+        self.assertIn(f"Highest net among completed months with activity: {month:%B %Y}, 123.00", engine.writes[0][2])
+        self.assertIn(f"{self.day:%B %Y} (incomplete)", engine.writes[0][2])

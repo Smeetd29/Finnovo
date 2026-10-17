@@ -6,7 +6,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction as db
 from django.db.models import Q, Sum
-from django.http import FileResponse, StreamingHttpResponse
+from django.http import FileResponse, HttpResponse, StreamingHttpResponse
 from django.utils.crypto import get_random_string
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
@@ -476,6 +476,24 @@ class SummaryView(APIView):
         query.is_valid(raise_exception=True)
         q = query.validated_data
         return Response(analytics.summary(request.user, q["start"], q["end"], q.get("account")))
+
+
+class MonthlyReportView(APIView):
+    download = False
+
+    class Input(serializers.Serializer):
+        months = serializers.ChoiceField(choices=[6, 12], default=12)
+
+    def get(self, request):
+        data = self.Input(data=request.query_params)
+        data.is_valid(raise_exception=True)
+        report = analytics.monthly_report(request.user, data.validated_data["months"])
+        if not self.download:
+            return Response(report)
+        response = HttpResponse(csv_io.monthly_report_csv(report), content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = 'attachment; filename="monthly-report.csv"'
+        response["Cache-Control"] = "private, no-store"
+        return response
 
 
 class BudgetView(APIView):

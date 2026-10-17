@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeftRight,
   ChartSpline,
+  ClipboardList,
   Landmark,
   LayoutDashboard,
   LogOut,
@@ -44,6 +45,7 @@ const GROUPS = [
       { href: "/transactions", label: "Transactions", icon: ArrowLeftRight },
       { href: "/accounts", label: "Accounts", icon: Landmark },
       { href: "/categories", label: "Budgets", icon: PieChart },
+      { href: "/reports", label: "Reports", icon: ClipboardList },
       { href: "/goals", label: "Goals", icon: Target },
     ],
   },
@@ -88,8 +90,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
   return (
     <AskProvider>
-      <div className="lg:grid lg:grid-cols-[15rem_minmax(0,1fr)]">
-        <aside className="sticky top-0 hidden h-dvh bg-rail text-white lg:block">
+      <div className="lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] print:block">
+        <aside className="sticky top-0 hidden h-dvh bg-rail text-white lg:block print:hidden">
           <Rail />
         </aside>
         <div className="min-w-0">
@@ -248,7 +250,7 @@ function MobileBar() {
   const [menu, setMenu] = useState(false);
   const { open } = useAsk();
   return (
-    <header className="sticky top-0 z-40 flex items-center gap-2 bg-rail px-3 py-2.5 text-white lg:hidden">
+    <header className="sticky top-0 z-40 flex items-center gap-2 bg-rail px-3 py-2.5 text-white lg:hidden print:hidden">
       <DialogPrimitive.Root open={menu} onOpenChange={setMenu}>
         <DialogPrimitive.Trigger className="rounded-lg p-2 hover:bg-white/10" aria-label="Open menu">
           <Menu className="size-5" aria-hidden />

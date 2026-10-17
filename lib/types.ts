@@ -58,6 +58,15 @@ export type Order = {
 
 export type Day = { date: string; income: number; expenses: number };
 
+type ReportAmounts = { income: number; spending: number; net: number };
+
+export type MonthlyReport = {
+  range: { from: string; to: string };
+  months: ({ month: string; incomplete: boolean } & ReportAmounts)[];
+  categories: { id: number | null; name: string; months: Record<string, number>; total: number }[];
+  totals: ReportAmounts;
+};
+
 export type Summary = {
   range: { from: string; to: string; days: number };
   previous_range: { from: string; to: string };

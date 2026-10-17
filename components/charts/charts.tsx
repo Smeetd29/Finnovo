@@ -68,10 +68,10 @@ export function TipBox({
   );
 }
 
-/** Income beside spending: daily for short ranges, weekly beyond six weeks. */
-export function FlowChart({ days }: { days: Day[] }) {
+/** Income beside spending for day, week or month buckets. */
+export function FlowChart({ days, monthly = false }: { days: Day[]; monthly?: boolean }) {
   const money = useMoney();
-  const weekly = days.length > 42;
+  const weekly = !monthly && days.length > 42;
   const data = useMemo(() => {
     if (!weekly) return days;
     const weeks = new Map<string, Day>();
@@ -89,14 +89,14 @@ export function FlowChart({ days }: { days: Day[] }) {
     <div className="space-y-3">
       <Legend
         items={[
-          { label: "Income", color: "var(--series-1)" },
-          { label: "Spending", color: "var(--series-2)" },
+          { label: monthly ? "Income (left)" : "Income", color: "var(--series-1)" },
+          { label: monthly ? "Spending (right)" : "Spending", color: "var(--series-2)" },
         ]}
       />
       <ResponsiveContainer width="100%" height={250}>
         <BarChart data={data} barGap={2} barCategoryGap="22%" margin={{ top: 4, right: 0, left: 0, bottom: 0 }}>
           {GRID}
-          <XAxis dataKey="date" {...AXIS} tickMargin={8} tickFormatter={(v) => day(v)} minTickGap={28} />
+          <XAxis dataKey="date" {...AXIS} tickMargin={8} tickFormatter={(v) => day(v, monthly ? "MMM yy" : "MMM d")} minTickGap={28} />
           <YAxis {...AXIS} width={52} tickFormatter={money.compact} />
           <Tooltip
             cursor={{ fill: "var(--grid)", opacity: 0.5 }}
@@ -104,10 +104,11 @@ export function FlowChart({ days }: { days: Day[] }) {
               const row = active ? (payload?.[0]?.payload as Day | undefined) : undefined;
               return row ? (
                 <TipBox
-                  title={weekly ? `Week of ${day(row.date, "MMM d, yyyy")}` : day(row.date, "EEE, MMM d")}
+                  title={weekly ? `Week of ${day(row.date, "MMM d, yyyy")}` : day(row.date, monthly ? "MMMM yyyy" : "EEE, MMM d")}
                   rows={[
                     { label: "income", value: money.exact(row.income), color: "var(--series-1)" },
                     { label: "spending", value: money.exact(row.expenses), color: "var(--series-2)" },
+                    ...(monthly ? [{ label: "net", value: money.exact(row.income - row.expenses) }] : []),
                   ]}
                 />
               ) : null;

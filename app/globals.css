@@ -45,40 +45,42 @@
     --status-good: #0aac23;
   }
 
-  .dark {
-    color-scheme: dark;
-    --background: 220 38% 7%;
-    --foreground: 216 24% 93%;
-    --card: 218 33% 11%;
-    --card-foreground: 216 24% 93%;
-    --popover: 218 31% 13%;
-    --popover-foreground: 216 24% 93%;
-    --primary: 211 84% 64%;
-    --primary-foreground: 220 45% 9%;
-    --secondary: 218 26% 18%;
-    --secondary-foreground: 216 24% 93%;
-    --muted: 218 27% 16%;
-    --muted-foreground: 216 14% 67%;
-    --accent: 213 45% 18%;
-    --accent-foreground: 211 90% 82%;
-    --destructive: 0 62% 47%;
-    --destructive-foreground: 0 0% 100%;
-    --success: 121 50% 58%;
-    --warning: 40 95% 61%;
-    --critical: 0 85% 73%;
-    --border: 218 24% 20%;
-    --input: 218 22% 28%;
-    --ring: 211 84% 64%;
-    --rail: 220 40% 5%;
-    --rail-line: 218 28% 15%;
+  @media screen {
+    .dark {
+      color-scheme: dark;
+      --background: 220 38% 7%;
+      --foreground: 216 24% 93%;
+      --card: 218 33% 11%;
+      --card-foreground: 216 24% 93%;
+      --popover: 218 31% 13%;
+      --popover-foreground: 216 24% 93%;
+      --primary: 211 84% 64%;
+      --primary-foreground: 220 45% 9%;
+      --secondary: 218 26% 18%;
+      --secondary-foreground: 216 24% 93%;
+      --muted: 218 27% 16%;
+      --muted-foreground: 216 14% 67%;
+      --accent: 213 45% 18%;
+      --accent-foreground: 211 90% 82%;
+      --destructive: 0 62% 47%;
+      --destructive-foreground: 0 0% 100%;
+      --success: 121 50% 58%;
+      --warning: 40 95% 61%;
+      --critical: 0 85% 73%;
+      --border: 218 24% 20%;
+      --input: 218 22% 28%;
+      --ring: 211 84% 64%;
+      --rail: 220 40% 5%;
+      --rail-line: 218 28% 15%;
 
-    --series-1: #338ced;
-    --series-2: #e76624;
-    --series-3: #00a888;
-    --series-4: #d28e05;
-    --series-soft: #16365f;
-    --grid: #222b3a;
-    --axis: #3b4658;
+      --series-1: #338ced;
+      --series-2: #e76624;
+      --series-3: #00a888;
+      --series-4: #d28e05;
+      --series-soft: #16365f;
+      --grid: #222b3a;
+      --axis: #3b4658;
+    }
   }
 
   * {

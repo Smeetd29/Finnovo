@@ -46,6 +46,10 @@ class Budgets(Input):
     month: str | None = Field(None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$", description="YYYY-MM. Default: this month.")
 
 
+class MonthlyReport(Input):
+    months: Literal[6, 12] = 12
+
+
 class Nothing(Input):
     pass
 
@@ -122,6 +126,10 @@ def get_overview(chat, args: Period):
         for a in analytics.accounts_with_balance(chat.user)
     ]
     return data
+
+
+def get_monthly_report(chat, args: MonthlyReport):
+    return analytics.monthly_report(chat.user, args.months)
 
 
 def search_transactions(chat, args: SearchTransactions):
@@ -329,6 +337,8 @@ TOOLS = {
     for t in [
         Tool(get_overview, Period, "Reading your overview",
              "Income, spending, net, savings rate, change against the previous period, spending by category, and every account balance. Start here for general questions."),
+        Tool(get_monthly_report, MonthlyReport, "Reading your monthly report",
+             "Compare income, spending and net by month, with spending by category and totals. The current month is marked incomplete."),
         Tool(search_transactions, SearchTransactions, "Searching transactions",
              "Find individual transactions, with totals across all matches. Use for questions about a payee, a category or a specific purchase."),
         Tool(get_budgets, Budgets, "Checking budgets",
