@@ -1,17 +1,21 @@
 import io
+import csv
 import shutil
 import tempfile
 from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
+from zipfile import ZipFile
 
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import transaction as db
 from django.test import TestCase, override_settings
 from PIL import Image
 from rest_framework.test import APIClient
 
-from finance.models import Account, Bill, Category, CategoryRule, Customer, Invoice, Order, Transaction
-from finance.services import demo
+from assistant.models import Conversation, Memory, Message, PendingAction
+from finance.models import Account, Bill, Category, CategoryRule, Customer, Invoice, Order, Profile, Transaction
+from finance.services import account_data, demo
 from finance.services.common import user_today
 
 PASSWORD = "correct-horse-battery"
@@ -154,7 +158,7 @@ class RecordTests(ApiCase):
         self.assertEqual(Account.objects.filter(user=self.user).count(), 1)
 
 
-class ReceiptTests(ApiCase):
+class ReceiptStorageCase(ApiCase):
     def setUp(self):
         super().setUp()
         folder = tempfile.mkdtemp()
@@ -163,6 +167,12 @@ class ReceiptTests(ApiCase):
         override.enable()
         self.addCleanup(override.disable)
 
+    def attach(self, row):
+        row.receipt.save("receipt.png", SimpleUploadedFile("receipt.png", png()))
+        return row.receipt
+
+
+class ReceiptTests(ReceiptStorageCase):
     def test_upload_view_and_remove(self):
         url = f"/api/transactions/{self.add(-5).id}/receipt"
         r = self.client.post(url, {"receipt": SimpleUploadedFile("a.png", png(), "image/png")}, format="multipart")
@@ -181,6 +191,118 @@ class ReceiptTests(ApiCase):
         url = f"/api/transactions/{self.add(-5).id}/receipt"
         page = SimpleUploadedFile("a.png", b"<script>alert(1)</script>", "image/png")
         self.assertEqual(self.client.post(url, {"receipt": page}, format="multipart").status_code, 400)
+
+
+class AccountDataTests(ReceiptStorageCase):
+    def test_password_change_validates_and_keeps_this_session(self):
+        client = APIClient(enforce_csrf_checks=True)
+        self.assertTrue(client.login(username=self.user.username, password=PASSWORD))
+        client.get("/api/auth/session")
+
+        def change(current, new):
+            return client.post("/api/auth/password", {"current_password": current, "new_password": new},
+                               format="json", HTTP_X_CSRFTOKEN=client.cookies["csrftoken"].value)
+
+        updated = "Bookkeeping-test-passphrase-924!"
+        self.assertIn("current_password", change("wrong", updated).json())
+        self.assertIn("new_password", change(PASSWORD, "12345").json())
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(PASSWORD))
+        self.assertEqual(change(PASSWORD, updated).status_code, 204)
+        self.assertEqual(client.get("/api/auth/session").json()["user"]["email"], self.user.email)
+        self.assertEqual(client.get("/api/accounts").status_code, 200)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(updated))
+        self.other.refresh_from_db()
+        self.assertTrue(self.other.check_password(PASSWORD))
+
+    def test_export_contains_records_and_receipts_without_other_accounts(self):
+        row = self.add(-5, payee="=SUM(1)")
+        self.attach(row)
+        conversation = Conversation.objects.create(user=self.user, title="Mine")
+        Message.objects.create(conversation=conversation, role="user", text="\t=SUM(1)")
+        Memory.objects.create(user=self.user, text="Mine")
+        Conversation.objects.create(user=self.other, title="Someone else's chat")
+        Memory.objects.create(user=self.other, text="Private fact")
+        response = self.client.get("/api/account-data/export")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/zip")
+        body = b"".join(response.streaming_content)
+        response.close()
+        with ZipFile(io.BytesIO(body)) as archive:
+            self.assertIn("vendor_offers.csv", archive.namelist())
+            self.assertIn("pending_actions.csv", archive.namelist())
+            book = next(csv.DictReader(io.StringIO(archive.read("transactions.csv").decode())))
+            self.assertEqual(book["payee"], "'=SUM(1)")
+            self.assertEqual(archive.read(book["receipt"]), png())
+            self.assertNotIn("password", archive.read("user.csv").decode().splitlines()[0])
+            self.assertNotIn(b"Someone else's chat", archive.read("conversations.csv"))
+            self.assertNotIn(b"Private fact", archive.read("memories.csv"))
+            self.assertIn(b"'\t=SUM(1)", archive.read("messages.csv"))
+
+    def test_clear_books_keeps_settings_and_conversations_and_removes_receipts(self):
+        receipt = self.attach(self.add(-5))
+        self.client.patch("/api/profile", {"currency": "INR"}, format="json")
+        Conversation.objects.create(user=self.user, title="Keep")
+        CategoryRule.objects.create(user=self.user, match_text="Shop", category=self.food)
+        theirs = Account.objects.create(user=self.other, name="Keep")
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self.client.post("/api/account-data/clear").status_code, 204)
+            self.assertTrue(receipt.storage.exists(receipt.name))
+        self.assertFalse(receipt.storage.exists(receipt.name))
+        for model in account_data.BOOKS.values():
+            self.assertFalse(model.objects.filter(user=self.user).exists())
+        self.assertEqual(Profile.objects.get(user=self.user).currency, "INR")
+        self.assertTrue(Conversation.objects.filter(user=self.user).exists())
+        self.assertTrue(Account.objects.filter(pk=theirs.pk).exists())
+
+    def test_account_delete_requires_password_and_removes_only_owned_data(self):
+        receipt = self.attach(self.add(-5))
+        other_account = Account.objects.create(user=self.other, name="Private")
+        other_row = Transaction.objects.create(user=self.other, account=other_account, payee="Private", date=self.today, amount=-7)
+        other_receipt = self.attach(other_row)
+        conv = Conversation.objects.create(user=self.user, title="Mine")
+        msg = Message.objects.create(conversation=conv, role="assistant", text="Hello")
+        PendingAction.objects.create(conversation=conv, message=msg, kind="memory", title="Proposal", payload={})
+        Memory.objects.create(user=self.user, text="Mine")
+        url = "/api/auth/delete-account"
+        self.assertIn("password", self.client.post(url, {"password": "wrong"}, format="json").json())
+        self.assertTrue(User.objects.filter(pk=self.user.pk).exists())
+        self.assertTrue(Transaction.objects.filter(user=self.user).exists())
+        self.assertTrue(receipt.storage.exists(receipt.name))
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self.client.post(url, {"password": PASSWORD}, format="json").status_code, 204)
+            self.assertTrue(receipt.storage.exists(receipt.name))
+        self.assertFalse(User.objects.filter(pk=self.user.pk).exists())
+        self.assertFalse(Profile.objects.filter(user=self.user).exists())
+        self.assertFalse(Conversation.objects.filter(user=self.user).exists())
+        self.assertFalse(Message.objects.filter(pk=msg.pk).exists())
+        self.assertFalse(Memory.objects.filter(user=self.user).exists())
+        self.assertFalse(PendingAction.objects.filter(conversation=conv).exists())
+        self.assertFalse(receipt.storage.exists(receipt.name))
+        self.assertTrue(User.objects.filter(pk=self.other.pk).exists())
+        self.assertTrue(Transaction.objects.filter(pk=other_row.pk).exists())
+        self.assertTrue(other_receipt.storage.exists(other_receipt.name))
+
+    def test_demo_reset_uses_cleanup_but_rollback_keeps_files(self):
+        self.client.patch("/api/profile", {"display_name": "Throwaway"}, format="json")
+        Profile.objects.filter(user=self.user).update(is_demo=True)
+        row = self.add(-5)
+        receipt = self.attach(row)
+        with self.captureOnCommitCallbacks(execute=True):
+            with self.assertRaisesRegex(RuntimeError, "roll back"):
+                with db.atomic():
+                    demo.reset(self.user)
+                    raise RuntimeError("roll back")
+        self.assertTrue(Transaction.objects.filter(pk=row.pk).exists())
+        self.assertTrue(receipt.storage.exists(receipt.name))
+        for path in ("account-data/clear", "auth/password", "auth/delete-account"):
+            self.assertEqual(self.client.post(f"/api/{path}").status_code, 403)
+        self.assertEqual(self.client.get("/api/account-data/export").status_code, 403)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self.client.post("/api/sample-data").status_code, 204)
+        self.assertFalse(receipt.storage.exists(receipt.name))
+        self.assertGreater(Transaction.objects.filter(user=self.user).count(), 100)
 
 
 class CsvTests(ApiCase):

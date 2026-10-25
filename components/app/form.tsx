@@ -88,7 +88,8 @@ export function Choice({
 export type FieldSpec = {
   name: string;
   label: string;
-  type?: "text" | "money" | "number" | "date" | "datetime-local" | "select";
+  type?: "text" | "money" | "number" | "date" | "datetime-local" | "password" | "select";
+  autoComplete?: string;
   options?: Option[];
   hint?: string;
   placeholder?: string;
@@ -130,7 +131,7 @@ export function RecordDialog({
           </DialogDescription>
         </DialogHeader>
         {/* Mounted per opening, so it always starts from the record's values. */}
-        <RecordForm {...{ fields, initial, submitLabel, error, busy, onSubmit, onClose }} />
+        {open ? <RecordForm {...{ fields, initial, submitLabel, error, busy, onSubmit, onClose }} /> : null}
       </DialogContent>
     </Dialog>
   );
@@ -186,6 +187,7 @@ function RecordForm({
                 <Input
                   {...props}
                   type={f.type === "money" ? "number" : f.type ?? "text"}
+                  autoComplete={f.autoComplete}
                   step={f.type === "money" ? "0.01" : "any"}
                   inputMode={f.type === "money" || f.type === "number" ? "decimal" : undefined}
                   value={values[f.name] ?? ""}

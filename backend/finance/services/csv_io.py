@@ -22,7 +22,8 @@ class CsvProblem(ValueError):
 
 def safe(text: str) -> str:
     """Spreadsheets run cells starting with these characters as formulas."""
-    return f"'{text}" if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+    formula = text.lstrip().startswith(("=", "+", "-", "@", "＝", "＋", "－", "＠"))
+    return f"'{text}" if formula or text.startswith(("\t", "\r", "\n")) else text
 
 
 def export(queryset):

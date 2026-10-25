@@ -41,13 +41,13 @@ export function useRefresh() {
 /** Run a change, refresh, and report failure in a toast unless a form shows it. */
 export function useChange<In, Out = unknown>(
   run: (input: In) => Promise<Out>,
-  options: { success?: string | ((out: Out) => string); onDone?: (out: Out) => void; quiet?: boolean } = {},
+  options: { success?: string | ((out: Out) => string); onDone?: (out: Out) => void; quiet?: boolean; refresh?: boolean } = {},
 ) {
   const refresh = useRefresh();
   return useMutation<Out, ApiError, In>({
     mutationFn: run,
     onSuccess: async (out) => {
-      await refresh();
+      if (options.refresh !== false) await refresh();
       const { success } = options;
       if (success) toast.success(typeof success === "function" ? success(out) : success);
       options.onDone?.(out);

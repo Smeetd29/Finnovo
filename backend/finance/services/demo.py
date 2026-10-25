@@ -22,6 +22,7 @@ from ..models import (
     Transaction,
     VendorOffer,
 )
+from .account_data import clear_books
 from .common import cents, profile_for, user_today, user_zone
 from .forecast import add_months
 
@@ -268,7 +269,6 @@ def seed(user) -> None:
 
 @db.atomic
 def reset(user) -> None:
-    """Remove every record the user owns, then seed again."""
-    for model in (Transaction, Invoice, Bill, Order, Goal, Product, Customer, Category, Account):
-        model.objects.filter(user=user).delete()
+    """Replace the demo books, including their receipts."""
+    clear_books(user)
     seed(user)

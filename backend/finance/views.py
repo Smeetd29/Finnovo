@@ -1,17 +1,19 @@
 from datetime import date, timedelta
 
 from django.conf import settings
-from django.contrib.auth import authenticate, get_user_model, login, logout
+from django.contrib.auth import authenticate, get_user_model, login, logout, update_session_auth_hash
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction as db
 from django.db.models import Q, Sum
 from django.http import FileResponse, HttpResponse, StreamingHttpResponse
+from django.shortcuts import get_object_or_404
 from django.utils.crypto import get_random_string
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
 from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -19,8 +21,8 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from . import serializers as s
-from .models import Bill, Category, CategoryRule, Customer, Goal, Invoice, Order, Product, Transaction, VendorOffer
-from .services import alerts, analytics, categorizing, csv_io, demo, forecast, market, pricing
+from .models import Bill, Category, CategoryRule, Customer, Goal, Invoice, Order, Product, Profile, Transaction, VendorOffer
+from .services import account_data, alerts, analytics, categorizing, csv_io, demo, forecast, market, pricing, receipts
 from .services.common import profile_for, user_today
 
 User = get_user_model()
@@ -127,6 +129,74 @@ class DemoView(PublicAuthView):
 
 class LogoutView(APIView):
     def post(self, request):
+        logout(request)
+        return Response(status=204)
+
+
+class RealAccountView(APIView):
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        if Profile.objects.filter(user=request.user, is_demo=True).exists():
+            raise PermissionDenied("This setting is available to registered accounts.")
+
+
+class ChangePasswordView(RealAccountView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth"
+
+    class Input(serializers.Serializer):
+        current_password = serializers.CharField(max_length=128, trim_whitespace=False)
+        new_password = serializers.CharField(max_length=128, trim_whitespace=False)
+
+    def post(self, request):
+        data = self.Input(data=request.data)
+        data.is_valid(raise_exception=True)
+        with db.atomic():
+            user = get_object_or_404(User.objects.select_for_update(), pk=request.user.pk)
+            if not user.check_password(data.validated_data["current_password"]):
+                raise serializers.ValidationError({"current_password": "The current password is incorrect."})
+            new_password = data.validated_data["new_password"]
+            try:
+                validate_password(new_password, user)
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError({"new_password": exc.messages}) from exc
+            user.set_password(new_password)
+            user.save(update_fields=["password"])
+        update_session_auth_hash(request, user)
+        return Response(status=204)
+
+
+class ExportAccountView(RealAccountView):
+    def get(self, request):
+        response = FileResponse(
+            account_data.export_account(request.user), content_type="application/zip",
+            as_attachment=True, filename="finovo-export.zip",
+        )
+        response["Cache-Control"] = "private, no-store"
+        return response
+
+
+class ClearBooksView(RealAccountView):
+    def post(self, request):
+        account_data.clear_books(request.user)
+        return Response(status=204)
+
+
+class DeleteAccountView(RealAccountView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth"
+
+    class Input(serializers.Serializer):
+        password = serializers.CharField(max_length=128, trim_whitespace=False)
+
+    def post(self, request):
+        data = self.Input(data=request.data)
+        data.is_valid(raise_exception=True)
+        with db.atomic():
+            user = get_object_or_404(User.objects.select_for_update(), pk=request.user.pk)
+            if not user.check_password(data.validated_data["password"]):
+                raise serializers.ValidationError({"password": "The password is incorrect."})
+            user.delete()
         logout(request)
         return Response(status=204)
 
@@ -260,12 +330,6 @@ def filter_transactions(queryset, params):
     return queryset
 
 
-def delete_receipts(rows):
-    """Remove files only once the rows are really gone."""
-    files = [t.receipt for t in rows if t.receipt]
-    db.on_commit(lambda: [f.storage.delete(f.name) for f in files])
-
-
 class TransactionViewSet(OwnedViewSet):
     model = Transaction
     serializer_class = s.TransactionSerializer
@@ -303,11 +367,6 @@ class TransactionViewSet(OwnedViewSet):
         ).exclude(category=category).update(category=category)
         return Response({"changed": changed})
 
-    @db.atomic
-    def perform_destroy(self, instance):
-        delete_receipts([instance])
-        instance.delete()
-
     @action(detail=False, methods=["post"], url_path="bulk-delete")
     @db.atomic
     def bulk_delete(self, request):
@@ -315,10 +374,8 @@ class TransactionViewSet(OwnedViewSet):
             child=serializers.IntegerField(), allow_empty=False, max_length=500
         ).run_validation(request.data.get("ids"))
         rows = self.get_queryset().filter(pk__in=ids)
-        delete_receipts(rows.exclude(receipt=""))
-        deleted = rows.count()
-        rows.delete()
-        return Response({"deleted": deleted})
+        _, deleted = rows.delete()
+        return Response({"deleted": deleted.get(Transaction._meta.label, 0)})
 
     @action(detail=False, methods=["get"])
     def export(self, request):
@@ -351,16 +408,27 @@ class TransactionViewSet(OwnedViewSet):
             response["X-Content-Type-Options"] = "nosniff"
             response["Cache-Control"] = "private, max-age=300"
             return response
-        old = row.receipt.name
+        upload = None
         if request.method == "POST":
             data = s.ReceiptSerializer(data=request.data)
             data.is_valid(raise_exception=True)
-            row.receipt = data.validated_data["receipt"]
-        else:
-            row.receipt = ""
-        row.save(update_fields=["receipt"])
-        if old:
-            Transaction._meta.get_field("receipt").storage.delete(old)
+            upload = data.validated_data["receipt"]
+        new_name = None
+        try:
+            with db.atomic():
+                row = get_object_or_404(Transaction.objects.select_for_update(), user=request.user, pk=pk)
+                storage, old_name = row.receipt.storage, row.receipt.name
+                if upload:
+                    row.receipt.save(upload.name, upload, save=False)
+                    new_name = row.receipt.name
+                else:
+                    row.receipt = ""
+                row.save(update_fields=["receipt"])
+                receipts.remove_after_commit(storage, old_name)
+        except Exception:
+            if new_name:
+                storage.delete(new_name)
+            raise
         return Response(self.get_serializer(row).data)
 
 

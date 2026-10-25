@@ -1,10 +1,11 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { X } from "lucide-react";
+import { Download, X } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 
-import { Choice, ConfirmDialog, Field } from "@/components/app/form";
+import { Choice, ConfirmDialog, Field, RecordDialog } from "@/components/app/form";
 import { Loaded, Page, Panel } from "@/components/app/page";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -25,7 +26,7 @@ export default function SettingsPage() {
         <Preferences user={user} />
         <div className="space-y-6">
           <Memories />
-          {user.is_demo ? <ResetDemo /> : null}
+          {user.is_demo ? <ResetDemo /> : <AccountControls />}
         </div>
       </div>
     </Page>
@@ -121,6 +122,86 @@ function ResetDemo() {
       <ConfirmDialog open={asking} title="Reset demo data?" action="Reset" busy={reset.isPending} onConfirm={() => reset.mutate(undefined)} onClose={() => setAsking(false)}>
         Everything you added or changed in this demo account is replaced. Chats are kept.
       </ConfirmDialog>
+    </Panel>
+  );
+}
+
+function AccountControls() {
+  const client = useQueryClient();
+  const router = useRouter();
+  const demoEnabled = useSession().data?.demo_enabled ?? true;
+  const [dialog, setDialog] = useState<"password" | "clear" | "delete" | null>(null);
+  const close = () => setDialog(null);
+  const password = useChange((values: Record<string, string>) => api.post("auth/password", values), {
+    quiet: true, refresh: false, success: "Password changed", onDone: close,
+  });
+  const clear = useChange(() => api.post("account-data/clear"), {
+    success: "Financial data cleared", onDone: close,
+  });
+  const remove = useChange((values: Record<string, string>) => api.post("auth/delete-account", values), {
+    quiet: true,
+    refresh: false,
+    onDone: () => {
+      client.clear();
+      client.setQueryData<Session>(["session"], { user: null, demo_enabled: demoEnabled });
+      router.replace("/login");
+    },
+  });
+
+  return (
+    <Panel title="Account and data">
+      <div className="space-y-4">
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={() => { password.reset(); setDialog("password"); }}>
+            Change password
+          </Button>
+          <Button variant="outline" asChild>
+            <a href="/api/account-data/export" download><Download aria-hidden /> Export everything</a>
+          </Button>
+        </div>
+        <div className="flex flex-wrap gap-2 border-t pt-4">
+          <Button variant="outline" onClick={() => setDialog("clear")}>Clear my data</Button>
+          <Button variant="destructive" onClick={() => { remove.reset(); setDialog("delete"); }}>
+            Delete account
+          </Button>
+        </div>
+      </div>
+      <RecordDialog
+        open={dialog === "password"}
+        onClose={close}
+        title="Change password"
+        fields={[
+          { name: "current_password", label: "Current password", type: "password", autoComplete: "current-password" },
+          { name: "new_password", label: "New password", type: "password", autoComplete: "new-password" },
+        ]}
+        initial={{}}
+        submitLabel="Change password"
+        error={password.error}
+        busy={password.isPending}
+        onSubmit={password.mutate}
+      />
+      <ConfirmDialog
+        open={dialog === "clear"}
+        onClose={close}
+        title="Clear your financial data?"
+        action="Clear my data"
+        busy={clear.isPending}
+        onConfirm={() => clear.mutate(undefined)}
+      >
+        This permanently removes your financial records and receipts, including sample data. You’ll keep your account, settings, and conversations.
+      </ConfirmDialog>
+      <RecordDialog
+        open={dialog === "delete"}
+        onClose={close}
+        title="Delete your account?"
+        description="This permanently removes your account, financial records, receipts, chats, and memories."
+        fields={[{ name: "password", label: "Password", type: "password", autoComplete: "current-password" }]}
+        initial={{}}
+        submitLabel="Delete account"
+        error={remove.error}
+        busy={remove.isPending}
+        onSubmit={remove.mutate}
+      />
     </Panel>
   );
 }
