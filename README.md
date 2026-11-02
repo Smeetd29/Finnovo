@@ -53,6 +53,7 @@ from `backend/` with the virtual environment active. The command rolls back the 
 | --- | --- |
 | `npm run dev` | Both servers |
 | `npm test` | Backend tests (needs bash; on Windows, Git Bash) |
+| `npm run test:e2e` | Browser tests using installed Microsoft Edge, a temporary database, and fake Ollama |
 | `npm run typecheck` | TypeScript check |
 | `npm run build` | Production build of the web app |
 | `backend/.venv/bin/python manage.py createsuperuser` | Admin login for `/django-admin/` on the Django port (run in `backend/`; `.venv\Scripts\python` on Windows) |

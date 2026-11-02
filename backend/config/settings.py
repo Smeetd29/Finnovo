@@ -114,7 +114,7 @@ USE_TZ = True
 STATIC_URL = "/django-static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 # Receipts live here but are never served directly; see TransactionViewSet.receipt.
-MEDIA_ROOT = BASE_DIR / "media"
+MEDIA_ROOT = Path(os.environ.get("DJANGO_MEDIA_ROOT", BASE_DIR / "media"))
 
 DATA_UPLOAD_MAX_MEMORY_SIZE = 6 * 1024 * 1024
 RECEIPT_MAX_BYTES = 5 * 1024 * 1024
