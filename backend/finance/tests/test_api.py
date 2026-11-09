@@ -4,17 +4,23 @@ import shutil
 import tempfile
 from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
+from unittest.mock import patch
 from zipfile import ZipFile
 
 from django.contrib.auth.models import User
+from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.db import transaction as db
 from django.test import TestCase, override_settings
+from django.utils import timezone
 from PIL import Image
 from rest_framework.test import APIClient
 
 from assistant.models import Conversation, Memory, Message, PendingAction
 from finance.models import Account, Bill, Category, CategoryRule, Customer, Invoice, Order, Profile, Transaction
+from finance.proxy import VisitorRateThrottle
 from finance.services import account_data, demo
 from finance.services.common import user_today
 
@@ -303,6 +309,58 @@ class AccountDataTests(ReceiptStorageCase):
             self.assertEqual(self.client.post("/api/sample-data").status_code, 204)
         self.assertFalse(receipt.storage.exists(receipt.name))
         self.assertGreater(Transaction.objects.filter(user=self.user).count(), 100)
+
+
+class DeploymentTests(ReceiptStorageCase):
+    @override_settings(TRUSTED_PROXY_IPS=frozenset({"127.0.0.1"}))
+    def test_auth_limits_use_distinct_visitors_and_ignore_untrusted_headers(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+        client = APIClient()
+
+        def attempt(peer, visitor):
+            return client.post(
+                "/api/auth/login", {"email": "missing@example.test", "password": "throwaway"},
+                format="json", REMOTE_ADDR=peer, HTTP_X_FINOVO_CLIENT_IP=visitor, HTTP_X_FORWARDED_FOR=visitor,
+            ).status_code
+
+        with patch.object(VisitorRateThrottle, "THROTTLE_RATES", {"auth": "1/min"}):
+            self.assertEqual(attempt("127.0.0.1", "192.0.2.10"), 400)
+            self.assertEqual(attempt("127.0.0.1", "192.0.2.10"), 429)
+            self.assertEqual(attempt("127.0.0.1", "192.0.2.11"), 400)
+            self.assertEqual(attempt("192.0.2.20", "192.0.2.30"), 400)
+            self.assertEqual(attempt("192.0.2.20", "192.0.2.31"), 429)
+
+    @override_settings(
+        TRUSTED_PROXY_IPS=frozenset({"127.0.0.1"}),
+        SECURE_SSL_REDIRECT=True,
+        SECURE_PROXY_SSL_HEADER=("HTTP_X_FORWARDED_PROTO", "https"),
+    )
+    def test_forwarded_https_requires_a_trusted_peer(self):
+        url = "/api/health"
+        self.assertEqual(self.client.get(url, REMOTE_ADDR="192.0.2.1", HTTP_X_FORWARDED_PROTO="https").status_code, 301)
+        self.assertEqual(self.client.get(url, REMOTE_ADDR="127.0.0.1", HTTP_X_FORWARDED_PROTO="https").status_code, 200)
+
+    def test_expired_demo_cleanup_removes_receipts_and_keeps_other_accounts(self):
+        now = timezone.now()
+        old = now - timedelta(days=8)
+        User.objects.filter(pk=self.user.pk).update(date_joined=old)
+        Profile.objects.filter(user=self.user).update(is_demo=True)
+        receipt = self.attach(self.add(-5))
+        new_demo = User.objects.create_user("fresh-demo")
+        Profile.objects.create(user=new_demo, is_demo=True)
+        User.objects.filter(pk=self.other.pk).update(date_joined=old)
+        output = io.StringIO()
+        with self.captureOnCommitCallbacks(execute=True):
+            call_command("delete_old_demos", days=7, stdout=output)
+            self.assertTrue(receipt.storage.exists(receipt.name))
+        self.assertEqual(output.getvalue().strip(), "Deleted 1 demo account.")
+        self.assertFalse(User.objects.filter(pk=self.user.pk).exists())
+        self.assertFalse(receipt.storage.exists(receipt.name))
+        self.assertTrue(User.objects.filter(pk=new_demo.pk).exists())
+        self.assertTrue(User.objects.filter(pk=self.other.pk).exists())
+        with self.assertRaises(CommandError):
+            call_command("delete_old_demos", days=0)
 
 
 class CsvTests(ApiCase):

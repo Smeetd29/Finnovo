@@ -17,11 +17,11 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from . import serializers as s
 from .models import Bill, Category, CategoryRule, Customer, Goal, Invoice, Order, Product, Profile, Transaction, VendorOffer
+from .proxy import VisitorRateThrottle
 from .services import account_data, alerts, analytics, categorizing, csv_io, demo, forecast, market, pricing, receipts
 from .services.common import profile_for, user_today
 
@@ -55,7 +55,7 @@ class SessionView(APIView):
 @method_decorator(csrf_protect, name="dispatch")
 class PublicAuthView(APIView):
     permission_classes = [AllowAny]
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [VisitorRateThrottle]
     throttle_scope = "auth"
 
 
@@ -141,7 +141,7 @@ class RealAccountView(APIView):
 
 
 class ChangePasswordView(RealAccountView):
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [VisitorRateThrottle]
     throttle_scope = "auth"
 
     class Input(serializers.Serializer):
@@ -183,7 +183,7 @@ class ClearBooksView(RealAccountView):
 
 
 class DeleteAccountView(RealAccountView):
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [VisitorRateThrottle]
     throttle_scope = "auth"
 
     class Input(serializers.Serializer):

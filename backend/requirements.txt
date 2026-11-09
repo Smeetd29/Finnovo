@@ -7,4 +7,6 @@ httpx>=0.28
 defusedxml>=0.7
 Pillow>=11
 tzdata
-waitress>=3.0
+waitress>=3.0.2,<4
+psycopg[binary]>=3.2,<4
+redis>=5,<8

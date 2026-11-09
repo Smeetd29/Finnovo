@@ -8,6 +8,16 @@ const config: NextConfig = {
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${django}/api/:path*` }];
   },
+  async headers() {
+    return [{
+      source: "/:path*",
+      headers: [
+        { key: "X-Content-Type-Options", value: "nosniff" },
+        { key: "X-Frame-Options", value: "DENY" },
+        { key: "Referrer-Policy", value: "same-origin" },
+      ],
+    }];
+  },
   devIndicators: false,
   // Assistant replies can think for a while between chunks.
   experimental: { proxyTimeout: 10 * 60 * 1000 },

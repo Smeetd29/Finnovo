@@ -6,10 +6,10 @@ from django.http import StreamingHttpResponse
 from django.shortcuts import get_object_or_404
 from rest_framework import serializers, status
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from finance.models import Category
+from finance.proxy import VisitorRateThrottle
 from finance.serializers import ReceiptSerializer
 from finance.services.common import user_today
 
@@ -59,7 +59,7 @@ class ConversationView(APIView):
 class ReplyView(APIView):
     """Send a message; the answer comes back as server-sent events."""
 
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [VisitorRateThrottle]
     throttle_scope = "chat"
 
     class Input(serializers.Serializer):
@@ -127,7 +127,7 @@ class MemoryView(APIView):
 class ScanReceiptView(APIView):
     """Reads a receipt photo into transaction fields. Saves nothing."""
 
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [VisitorRateThrottle]
     throttle_scope = "chat"
 
     def post(self, request):
