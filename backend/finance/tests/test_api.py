@@ -187,7 +187,7 @@ class ReceiptTests(ReceiptStorageCase):
         image = self.client.get(url)
         self.assertEqual(image["Content-Type"], "image/png")
         self.assertEqual(b"".join(image.streaming_content), png())
-        image.close()
+        self.assertTrue(image.closed)
         stranger = APIClient()
         stranger.force_authenticate(self.other)
         self.assertEqual(stranger.get(url).status_code, 404)
@@ -234,7 +234,7 @@ class AccountDataTests(ReceiptStorageCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response["Content-Type"], "application/zip")
         body = b"".join(response.streaming_content)
-        response.close()
+        self.assertTrue(response.closed)
         with ZipFile(io.BytesIO(body)) as archive:
             self.assertIn("vendor_offers.csv", archive.namelist())
             self.assertIn("pending_actions.csv", archive.namelist())
