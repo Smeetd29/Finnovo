@@ -19,7 +19,7 @@ export function Page({
   children: React.ReactNode;
 }) {
   return (
-    <main className="mx-auto w-full max-w-[84rem] space-y-6 px-4 pb-16 pt-6 sm:px-6 lg:px-8 lg:pt-8">
+    <main className="mx-auto w-full max-w-screen-2xl space-y-6 px-4 pb-16 pt-6 sm:px-6 lg:px-6">
       <title>{`${title} · Finovo`}</title>
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <div className="space-y-1">
@@ -49,7 +49,7 @@ export function Panel({
   children: React.ReactNode;
 }) {
   return (
-    <section className={cn("min-w-0 rounded-lg border bg-card p-5 text-card-foreground", className)}>
+    <section className={cn("min-w-0 rounded-xl border bg-card p-5 text-card-foreground shadow-sm", className)}>
       {title ? (
         <div className="mb-4 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
           <div className="space-y-0.5">
@@ -149,27 +149,32 @@ export function Delta({
 export function Stat({
   label,
   value,
+  icon,
   children,
   className,
 }: {
   label: string;
   value: React.ReactNode;
+  icon?: React.ReactNode;
   children?: React.ReactNode;
   className?: string;
 }) {
   return (
-    <div className={cn("min-w-0 space-y-1 bg-card p-4 sm:p-5", className)}>
-      <p className="text-sm text-muted-foreground">{label}</p>
-      <p className="truncate text-xl font-semibold tracking-tight sm:text-2xl">{value}</p>
-      {children}
+    <div className={cn("flex min-w-0 items-start justify-between gap-2 rounded-xl border bg-card p-4 shadow-md shadow-slate-200/50 sm:p-5", className)}>
+      <div className="min-w-0 space-y-1">
+        <p className="text-sm font-medium text-muted-foreground">{label}</p>
+        <p className="truncate text-xl font-semibold tabular-nums tracking-tight sm:text-2xl">{value}</p>
+        {children}
+      </div>
+      {icon ? <span className="hidden shrink-0 sm:block [&_svg]:size-8 [&_svg]:stroke-[1.5]" aria-hidden>{icon}</span> : null}
     </div>
   );
 }
 
-/** Stats that belong together share one frame instead of floating apart. */
+/** A row of headline figures, one card each. */
 export function StatRow({ children }: { children: React.ReactNode }) {
   return (
-    <div className="grid gap-px overflow-hidden rounded-lg border bg-border grid-cols-2 max-sm:[&>*:last-child:nth-child(odd)]:col-span-2 xl:grid-cols-[repeat(auto-fit,minmax(12rem,1fr))]">
+    <div className="grid grid-cols-2 gap-3 sm:gap-4 max-sm:[&>*:last-child:nth-child(odd)]:col-span-2 xl:grid-cols-[repeat(auto-fit,minmax(12rem,1fr))]">
       {children}
     </div>
   );

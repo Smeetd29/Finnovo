@@ -26,7 +26,7 @@ export default function ChatPage() {
   });
 
   return (
-    <main className="flex h-[calc(100dvh-3.5rem)] lg:h-dvh">
+    <main className="flex h-[calc(100dvh-3.5rem)]">
       <title>Assistant · Finovo</title>
       <h1 className="sr-only">Assistant</h1>
       <aside className="hidden w-64 shrink-0 flex-col border-r bg-card md:flex" aria-label="Past conversations">

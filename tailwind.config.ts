@@ -4,7 +4,6 @@ const token = (name: string) => `hsl(var(--${name}))`;
 const pair = (name: string) => ({ DEFAULT: token(name), foreground: token(`${name}-foreground`) });
 
 const config: Config = {
-  darkMode: ["class"],
   content: ["./components/**/*.{ts,tsx}", "./app/**/*.{ts,tsx}", "./lib/**/*.{ts,tsx}"],
   theme: {
     extend: {
@@ -12,6 +11,7 @@ const config: Config = {
         sans: ["var(--font-geist-sans)", "system-ui", "sans-serif"],
         mono: ["var(--font-geist-mono)", "ui-monospace", "monospace"],
       },
+      backgroundImage: { brand: "linear-gradient(to bottom right, #1a6fd8, #1c70da, #1565c8)" },
       borderRadius: {
         lg: "var(--radius)",
         md: "calc(var(--radius) - 3px)",
@@ -33,7 +33,6 @@ const config: Config = {
         border: token("border"),
         input: token("input"),
         ring: token("ring"),
-        rail: { DEFAULT: token("rail"), line: token("rail-line"), muted: token("rail-muted") },
       },
     },
   },

@@ -172,7 +172,7 @@ test("streams guided chat from fake Ollama, reopens the warning and confirms a p
   await expect(page.getByText("Edge Cafe", { exact: true })).toBeVisible();
 });
 
-test("renders every page at 390px and 1440px in both themes without console errors", async ({ page }) => {
+test("renders every page at 390px, 1280px and 1440px without console errors", async ({ page }) => {
   test.setTimeout(240_000);
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -184,20 +184,16 @@ test("renders every page at 390px and 1440px in both themes without console erro
   ];
   await page.goto("/login");
   async function checkPages(paths: string[]) {
-    for (const theme of ["light", "dark"]) {
-      await page.evaluate((value) => localStorage.setItem("theme", value), theme);
-      for (const path of paths) {
-        await page.goto(path);
-        await expect(page.getByRole("heading", { level: 1 })).toBeAttached();
-        await page.waitForLoadState("networkidle");
-        await expect(page.locator("html")).toHaveClass(new RegExp(`\\b${theme}\\b`));
-        for (const width of [390, 1440]) {
-          await page.setViewportSize({ width, height: 900 });
-          await expect.poll(
-            () => page.evaluate(() => document.documentElement.scrollWidth),
-            { message: `${path} in ${theme} at ${width}px` },
-          ).toBeLessThanOrEqual(width);
-        }
+    for (const path of paths) {
+      await page.goto(path);
+      await expect(page.getByRole("heading", { level: 1 })).toBeAttached();
+      await page.waitForLoadState("networkidle");
+      for (const width of [390, 1280, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        await expect.poll(
+          () => page.evaluate(() => document.documentElement.scrollWidth),
+          { message: `${path} at ${width}px` },
+        ).toBeLessThanOrEqual(width);
       }
     }
   }

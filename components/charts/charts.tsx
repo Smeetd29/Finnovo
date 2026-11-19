@@ -4,12 +4,16 @@ import { format, parseISO, startOfWeek } from "date-fns";
 import { useMemo } from "react";
 import {
   Area,
+  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
+  Cell,
   ComposedChart,
   Line,
   LineChart,
+  Pie,
+  PieChart,
   ReferenceDot,
   ReferenceLine,
   ResponsiveContainer,
@@ -23,7 +27,7 @@ import { useMoney } from "@/lib/hooks";
 import type { Day, Forecast, ForecastPoint } from "@/lib/types";
 
 const AXIS = { tickLine: false, axisLine: false } as const;
-const GRID = <CartesianGrid stroke="var(--grid)" vertical={false} />;
+const GRID = <CartesianGrid stroke="var(--grid)" strokeDasharray="3 3" vertical={false} />;
 
 export function Legend({ items }: { items: { label: string; color: string; shape?: "bar" | "line" | "dash" }[] }) {
   return (
@@ -68,9 +72,8 @@ export function TipBox({
   );
 }
 
-/** Income beside spending for day, week or month buckets. */
-export function FlowChart({ days, monthly = false }: { days: Day[]; monthly?: boolean }) {
-  const money = useMoney();
+/** Long ranges are easier to read by week than by day. */
+export function useBuckets(days: Day[], monthly = false) {
   const weekly = !monthly && days.length > 42;
   const data = useMemo(() => {
     if (!weekly) return days;
@@ -84,6 +87,119 @@ export function FlowChart({ days, monthly = false }: { days: Day[]; monthly?: bo
     }
     return [...weeks.values()];
   }, [days, weekly]);
+  return { data, title: (date: string) => (weekly ? `Week of ${day(date, "MMM d, yyyy")}` : day(date, monthly ? "MMMM yyyy" : "EEE, MMM d")) };
+}
+
+/** Income and spending as two soft areas over the period. */
+export function ActivityChart({ days, className }: { days: Day[]; className: string }) {
+  const money = useMoney();
+  const { data, title } = useBuckets(days);
+  const series = [
+    { key: "income", label: "Income", color: "var(--series-1)" },
+    { key: "expenses", label: "Spending", color: "var(--series-2)" },
+  ] as const;
+  return (
+    <div className="space-y-3">
+      <Legend items={series.map(({ label, color }) => ({ label, color }))} />
+      <div className={className}>
+        <ResponsiveContainer width="100%" height="100%">
+        <AreaChart data={data} margin={{ top: 4, right: 4, left: 0, bottom: 0 }}>
+          <defs>
+            {series.map(({ key, color }) => (
+              <linearGradient key={key} id={`fill-${key}`} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="5%" stopColor={color} stopOpacity={0.35} />
+                <stop offset="95%" stopColor={color} stopOpacity={0.02} />
+              </linearGradient>
+            ))}
+          </defs>
+          {GRID}
+          <XAxis dataKey="date" {...AXIS} tickMargin={8} tickFormatter={(v) => day(v)} minTickGap={32} />
+          <YAxis {...AXIS} width={52} tickFormatter={money.compact} />
+          <Tooltip
+            cursor={{ stroke: "var(--axis)", strokeWidth: 1 }}
+            content={({ active, payload }) => {
+              const row = active ? (payload?.[0]?.payload as Day | undefined) : undefined;
+              return row ? (
+                <TipBox title={title(row.date)} rows={series.map(({ key, label, color }) => ({ label: label.toLowerCase(), value: money.exact(row[key]), color }))} />
+              ) : null;
+            }}
+          />
+          {series.map(({ key, color }) => (
+            <Area key={key} type="monotone" dataKey={key} stroke={color} strokeWidth={2} fill={`url(#fill-${key})`} fillOpacity={1} isAnimationActive={false} />
+          ))}
+        </AreaChart>
+      </ResponsiveContainer>
+      </div>
+    </div>
+  );
+}
+
+/** What was left each day or week. */
+export function NetChart({ days, height = 180 }: { days: Day[]; height?: number }) {
+  const money = useMoney();
+  const { data, title } = useBuckets(days);
+  const rows = data.map((d) => ({ date: d.date, net: d.income - d.expenses }));
+  return (
+    <ResponsiveContainer width="100%" height={height}>
+      <LineChart data={rows} margin={{ top: 4, right: 4, left: 0, bottom: 0 }}>
+        {GRID}
+        <XAxis dataKey="date" {...AXIS} tickMargin={8} tickFormatter={(v) => day(v)} minTickGap={32} />
+        <YAxis {...AXIS} width={52} tickFormatter={money.compact} />
+        <ReferenceLine y={0} stroke="var(--axis)" />
+        <Tooltip
+          cursor={{ stroke: "var(--axis)", strokeWidth: 1 }}
+          content={({ active, payload }) => {
+            const row = active ? (payload?.[0]?.payload as (typeof rows)[number] | undefined) : undefined;
+            return row ? <TipBox title={title(row.date)} rows={[{ label: "net", value: money.exact(row.net), color: "#0ea5e9" }]} /> : null;
+          }}
+        />
+        <Line type="monotone" dataKey="net" stroke="#0ea5e9" strokeWidth={2.5} dot={false} isAnimationActive={false} />
+      </LineChart>
+    </ResponsiveContainer>
+  );
+}
+
+const SLICES = ["#1d4ed8", "#0ea5e9", "#ec4899", "#f97316", "#8b5cf6"];
+const OTHER = "#94a3b8";
+
+/** Share of spending. The list beside it carries every name and figure. */
+export function SpendingDonut({ rows, format: show }: { rows: { name: string; spent: number; share_pct: number }[]; format: (n: number) => string }) {
+  const color = (i: number) => SLICES[i] ?? OTHER;
+  return (
+    <div className="grid items-center gap-5 sm:grid-cols-2 lg:grid-cols-1 2xl:grid-cols-2">
+      <ResponsiveContainer width="100%" height={230}>
+        <PieChart>
+          <Pie data={rows} dataKey="spent" nameKey="name" innerRadius={62} outerRadius={100} paddingAngle={2} stroke="none" isAnimationActive={false}>
+            {rows.map((r, i) => (
+              <Cell key={r.name} fill={color(i)} />
+            ))}
+          </Pie>
+          <Tooltip
+            content={({ active, payload }) => {
+              const row = active ? (payload?.[0]?.payload as (typeof rows)[number] | undefined) : undefined;
+              return row ? <TipBox title={row.name} rows={[{ label: `${row.share_pct.toFixed(0)}% of spending`, value: show(row.spent) }]} /> : null;
+            }}
+          />
+        </PieChart>
+      </ResponsiveContainer>
+      <ul className="space-y-2 text-sm">
+        {rows.map((r, i) => (
+          <li key={r.name} className="flex items-center gap-2.5 rounded-lg border px-3 py-2">
+            <span className="size-3 shrink-0 rounded-full" style={{ background: color(i) }} aria-hidden />
+            <span className="min-w-0 flex-1 truncate font-medium">{r.name}</span>
+            <span className="shrink-0 font-semibold tabular-nums">{r.share_pct.toFixed(0)}%</span>
+            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{show(r.spent)}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Income beside spending for day, week or month buckets. */
+export function FlowChart({ days, monthly = false, height = 250 }: { days: Day[]; monthly?: boolean; height?: number }) {
+  const money = useMoney();
+  const { data, title } = useBuckets(days, monthly);
 
   return (
     <div className="space-y-3">
@@ -93,7 +209,7 @@ export function FlowChart({ days, monthly = false }: { days: Day[]; monthly?: bo
           { label: monthly ? "Spending (right)" : "Spending", color: "var(--series-2)" },
         ]}
       />
-      <ResponsiveContainer width="100%" height={250}>
+      <ResponsiveContainer width="100%" height={height}>
         <BarChart data={data} barGap={2} barCategoryGap="22%" margin={{ top: 4, right: 0, left: 0, bottom: 0 }}>
           {GRID}
           <XAxis dataKey="date" {...AXIS} tickMargin={8} tickFormatter={(v) => day(v, monthly ? "MMM yy" : "MMM d")} minTickGap={28} />
@@ -104,7 +220,7 @@ export function FlowChart({ days, monthly = false }: { days: Day[]; monthly?: bo
               const row = active ? (payload?.[0]?.payload as Day | undefined) : undefined;
               return row ? (
                 <TipBox
-                  title={weekly ? `Week of ${day(row.date, "MMM d, yyyy")}` : day(row.date, monthly ? "MMMM yyyy" : "EEE, MMM d")}
+                  title={title(row.date)}
                   rows={[
                     { label: "income", value: money.exact(row.income), color: "var(--series-1)" },
                     { label: "spending", value: money.exact(row.expenses), color: "var(--series-2)" },

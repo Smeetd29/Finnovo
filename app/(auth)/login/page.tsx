@@ -133,13 +133,13 @@ export default function LoginPage() {
         </div>
       </div>
 
-      <div className="relative hidden overflow-hidden bg-rail text-white lg:flex lg:flex-col lg:justify-center">
+      <div className="relative hidden overflow-hidden bg-brand text-white lg:flex lg:flex-col lg:justify-center">
         <div className="space-y-10 px-14">
           <p className="max-w-md text-balance text-4xl font-semibold leading-[1.15] tracking-tight">
             See the cash dip before it happens.
           </p>
           <Horizon />
-          <p className="max-w-sm text-pretty text-rail-muted">
+          <p className="max-w-sm text-pretty text-white">
             Your real balance, carried forward by the invoices, bills and habits already on your books.
           </p>
         </div>
@@ -151,14 +151,14 @@ export default function LoginPage() {
 function Horizon() {
   return (
     <svg viewBox="0 0 560 220" className="w-full max-w-xl" role="img" aria-label="A balance line that is solid up to today, then continues as a projection with a dip below the cash floor">
-      <path d="M250 88C300 70 322 150 372 150S470 60 556 34V96C480 108 440 186 372 190S300 122 250 88Z" fill="#338ced" opacity=".18" />
-      <path d="M0 122H560" stroke="#8b97aa" strokeWidth="1.5" strokeDasharray="6 5" opacity=".6" />
-      <text x="0" y="140" fill="#aeb8c7" fontSize="12">Cash floor</text>
-      <path d="M250 20V200" stroke="#3b4658" />
-      <text x="250" y="14" fill="#aeb8c7" fontSize="12" textAnchor="middle">Today</text>
-      <path d="M0 74C40 40 70 96 110 82S180 44 250 88" fill="none" stroke="#6aabf1" strokeWidth="3" strokeLinecap="round" />
-      <path d="M250 88C300 108 322 170 372 170S470 84 556 62" fill="none" stroke="#6aabf1" strokeWidth="3" strokeDasharray="8 7" strokeLinecap="round" />
-      <circle cx="372" cy="170" r="6.5" fill="#f47230" stroke="#101828" strokeWidth="3" />
+      <path d="M250 88C300 70 322 150 372 150S470 60 556 34V96C480 108 440 186 372 190S300 122 250 88Z" fill="#fff" opacity=".16" />
+      <path d="M0 122H560" stroke="#fff" strokeWidth="1.5" strokeDasharray="6 5" opacity=".6" />
+      <text x="0" y="140" fill="#fff" fontSize="12">Cash floor</text>
+      <path d="M250 20V200" stroke="#fff" opacity=".4" />
+      <text x="250" y="14" fill="#fff" fontSize="12" textAnchor="middle">Today</text>
+      <path d="M0 74C40 40 70 96 110 82S180 44 250 88" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" />
+      <path d="M250 88C300 108 322 170 372 170S470 84 556 62" fill="none" stroke="#fff" strokeWidth="3" strokeDasharray="8 7" strokeLinecap="round" />
+      <circle cx="372" cy="170" r="6.5" fill="#ec4899" stroke="#fff" strokeWidth="3" />
     </svg>
   );
 }
