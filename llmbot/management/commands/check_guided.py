@@ -4,9 +4,9 @@ from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
-from assistant import guided
-from assistant.engines import EngineError, get_engine
-from assistant.models import Conversation
+from llmbot import guided
+from llmbot.engines import EngineError, get_engine
+from llmbot.models import Conversation
 from finance.services import demo
 
 

@@ -3,8 +3,8 @@ from decimal import Decimal
 
 from django.test import SimpleTestCase
 
-from assistant import guided, language
-from assistant.models import Memory
+from llmbot import guided, language
+from llmbot.models import Memory
 from finance.models import Goal, Product, Transaction
 from finance.services.common import user_today
 

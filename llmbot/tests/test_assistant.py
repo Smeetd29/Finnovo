@@ -10,9 +10,9 @@ from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase, override_settings
 from rest_framework.test import APIClient
 
-from assistant import chat, engines, tools
-from assistant.engines import Call, Step
-from assistant.models import Conversation, Memory, Message, PendingAction
+from llmbot import chat, engines, tools
+from llmbot.engines import Call, Step
+from llmbot.models import Conversation, Memory, Message, PendingAction
 from finance.models import Account, Category, Transaction
 from finance.services import demo, forecast
 from finance.services.common import user_today
@@ -53,7 +53,7 @@ class AssistantCase(TestCase):
         self.client.force_authenticate(self.user)
 
     def send(self, engine, message="Hi", **extra):
-        with patch("assistant.views.get_engine", return_value=engine):
+        with patch("llmbot.views.get_engine", return_value=engine):
             r = self.client.post("/api/assistant/reply", {"message": message, **extra}, format="json")
             self.assertEqual(r.status_code, 200, getattr(r, "data", None))
             body = b"".join(r.streaming_content).decode()
@@ -129,7 +129,7 @@ class ChatTests(AssistantCase):
         self.assertEqual(len(engine.seen), 12)
 
     def test_no_model_is_an_honest_error(self):
-        with patch("assistant.engines.catalog", return_value={"models": [], "default": None}):
+        with patch("llmbot.engines.catalog", return_value={"models": [], "default": None}):
             r = self.client.post("/api/assistant/reply", {"message": "Hi"}, format="json")
         self.assertEqual(r.status_code, 503)
         self.assertFalse(Conversation.objects.exists())
@@ -278,7 +278,7 @@ class ClaudeEngineTests(AssistantCase):
     def test_api_errors_are_explained_without_leaking_details(self):
         body = json.dumps({"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}}).encode()
         self.serve((401, body))
-        with self.assertLogs("assistant.engines"):
+        with self.assertLogs("llmbot.engines"):
             events = self.send(engines.ClaudeEngine("claude-opus-5-6"))
         self.assertIn("rejected the credentials", events[-2]["message"])
 
