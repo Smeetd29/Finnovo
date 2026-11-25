@@ -3,7 +3,7 @@
 cd "$(dirname "$0")" || exit 1
 py=.venv/Scripts/python; [ -x "$py" ] || py=.venv/bin/python
 out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
-parts="finance.tests.test_api finance.tests.test_services assistant"
+parts="finance.tests.test_api finance.tests.test_services llmbot"
 pids=()
 for part in $parts; do "$py" manage.py test "$part" >"$out/$part" 2>&1 & pids+=($!); done
 code=0; for pid in "${pids[@]}"; do wait "$pid" || code=1; done

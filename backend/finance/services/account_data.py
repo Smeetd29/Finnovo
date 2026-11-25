@@ -9,7 +9,7 @@ from django.contrib.auth import get_user_model
 from django.db import transaction as db
 from PIL import Image, UnidentifiedImageError
 
-from assistant.models import Conversation, Memory, Message, PendingAction
+from llmbot.models import Conversation, Memory, Message, PendingAction
 
 from ..models import Account, Bill, Category, CategoryRule, Customer, Goal, Invoice, Order, Product, Profile, Transaction, VendorOffer
 from .csv_io import safe

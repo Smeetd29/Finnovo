@@ -18,7 +18,7 @@ from django.utils import timezone
 from PIL import Image
 from rest_framework.test import APIClient
 
-from assistant.models import Conversation, Memory, Message, PendingAction
+from llmbot.models import Conversation, Memory, Message, PendingAction
 from finance.models import Account, Bill, Category, CategoryRule, Customer, Invoice, Order, Profile, Transaction
 from finance.proxy import VisitorRateThrottle
 from finance.services import account_data, demo

@@ -10,6 +10,7 @@ from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+sys.path.append(str(BASE_DIR.parent))  # the assistant lives beside this folder, in llmbot/
 load_dotenv(BASE_DIR / ".env")
 
 
@@ -47,7 +48,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "rest_framework",
     "finance",
-    "assistant",
+    "llmbot",
 ]
 
 MIDDLEWARE = [
