@@ -3,15 +3,20 @@
 A finance workspace for small businesses: cash forecasting, budgets, invoices and bills, pricing, stock, and an
 assistant that works from your real books.
 
-- **Web app**: Next.js 16, React 19, Tailwind (`app/`, `components/`, `lib/`)
-- **API**: Django 6 and Django REST Framework (`backend/`), SQLite by default
-- **Assistant**: Claude or Ollama
+| Folder | What's in it |
+| --- | --- |
+| `frontend/` | The web app: Next.js 16, React 19, Tailwind. Also the scripts that start everything, and the browser tests |
+| `backend/` | The API and database: Django 6 and Django REST Framework, SQLite by default |
+| `llmbot/` | The AI assistant: prompts, tools, guided mode, and the Claude and Ollama connections |
+
+`llmbot` runs inside the Django server, because it reads the books and uses the same sign-in. It has no server of its own.
 
 ## Run it
 
 You need Node 20.9+ and Python 3.12+.
 
 ```bash
+cd frontend
 npm install
 npm run setup   # Python environment, packages, database
 npm run dev     # Django on :8000, web app on http://localhost:3000
@@ -53,6 +58,8 @@ from `backend/` with the virtual environment active. The command rolls back the 
 
 ## Commands
 
+Run the `npm` commands from `frontend/`.
+
 | Command | What it does |
 | --- | --- |
 | `npm run dev` | Both servers |
@@ -69,7 +76,7 @@ Provision PostgreSQL, Redis with persistence, and a private directory on a persi
 Install the app from the repository root.
 
 ```bash
-npm ci
+npm ci --prefix frontend
 python3 -m venv backend/.venv
 backend/.venv/bin/python -m pip install -r backend/requirements.txt
 ```
@@ -112,7 +119,7 @@ in the public proxy's HSTS header.
   --trusted-proxy=127.0.0.1 --trusted-proxy-headers=x-forwarded-proto config.wsgi:application
 ```
 
-From the repository root, build and start Next.js. Run both servers under a service manager.
+From `frontend/`, build and start Next.js. Run both servers under a service manager.
 
 ```bash
 export DJANGO_URL=http://127.0.0.1:8000

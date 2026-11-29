@@ -12,15 +12,12 @@ out/
 !.env.example
 
 # python / django
-backend/.venv/
+/backend/.venv/
 __pycache__/
 *.pyc
-backend/db.sqlite3*
-backend/media/
-backend/staticfiles/
-
-# snapshot of the pre-Django source
-legacy/
+/backend/db.sqlite3*
+/backend/media/
+/backend/staticfiles/
 
 .DS_Store
 *.log
