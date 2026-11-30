@@ -24,7 +24,7 @@ from .services.categorizing import Categorizer
 from .services.common import user_zone
 from .services.csv_io import parse_datetime
 
-CURRENCIES = ("USD", "EUR", "GBP", "INR", "CAD", "AUD", "JPY", "SGD", "AED")
+CURRENCIES = ("INR", "USD", "EUR", "GBP", "CAD", "AUD", "JPY", "SGD", "AED")
 
 
 class OwnedField(serializers.PrimaryKeyRelatedField):

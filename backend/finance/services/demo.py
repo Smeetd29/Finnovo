@@ -9,6 +9,7 @@ from datetime import datetime, time, timedelta
 from decimal import Decimal
 
 from django.db import transaction as db
+from django.db.models import F
 
 from ..models import (
     Account,
@@ -27,6 +28,19 @@ from .common import cents, profile_for, user_today, user_zone
 from .forecast import add_months
 
 DAYS = 190
+
+# The amounts below are written in dollars. Rupee books use this sample rate, not a live one.
+RUPEES = 85
+AMOUNTS = {
+    Account: ["opening_balance"],
+    Category: ["monthly_budget"],
+    Transaction: ["amount"],
+    Order: ["amount"],
+    Invoice: ["amount"],
+    Bill: ["amount"],
+    Goal: ["target_amount", "current_amount"],
+    Product: ["price", "unit_cost", "market_price"],
+}
 
 CATEGORIES = [
     ("Income", 0),
@@ -265,6 +279,21 @@ def seed(user) -> None:
             ("Clear slow-moving stock", "Bundle and discount low-turn items.", 30, 3000, 3000),
         ]
     )
+
+    if profile.currency == "INR":
+        to_rupees(user)
+
+
+@db.atomic
+def to_rupees(user) -> None:
+    """Turn dollar-sized sample books into rupee-sized ones."""
+    for model, fields in AMOUNTS.items():
+        model.objects.filter(user=user).update(**{f: F(f) * RUPEES for f in fields})
+    VendorOffer.objects.filter(product__user=user).update(list_price=F("list_price") * RUPEES)
+    profile = profile_for(user)
+    profile.currency = "INR"
+    profile.low_cash_threshold *= RUPEES
+    profile.save(update_fields=["currency", "low_cash_threshold"])
 
 
 @db.atomic

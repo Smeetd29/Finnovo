@@ -23,7 +23,7 @@ class Profile(models.Model):
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="profile"
     )
     display_name = models.CharField(max_length=80, blank=True)
-    currency = models.CharField(max_length=3, default="USD")
+    currency = models.CharField(max_length=3, default="INR")
     timezone = models.CharField(max_length=64, default="America/New_York")
     low_cash_threshold = money(default=Decimal("10000"))
     is_demo = models.BooleanField(default=False)

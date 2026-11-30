@@ -1,5 +1,6 @@
 import csv
 import io
+import re
 from collections import Counter
 from datetime import UTC, datetime, time
 from decimal import Decimal, InvalidOperation
@@ -68,7 +69,7 @@ def parse_date(raw: str):
 
 
 def parse_amount(raw: str) -> Decimal:
-    text = raw.strip().replace(",", "").replace("$", "")
+    text = re.sub(r"[$₹,]|\b(?:rs\.?|inr)\s*", "", raw.strip(), flags=re.I).strip()
     if text.startswith("(") and text.endswith(")"):
         text = f"-{text[1:-1]}"
     try:

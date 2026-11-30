@@ -36,3 +36,16 @@ def pct_change(current, previous) -> float | None:
     if not previous:
         return None
     return round(float((current - previous) / abs(previous) * 100), 1)
+
+
+def show_money(value, currency: str) -> str:
+    """₹12,34,567.00 for rupees; 1,234,567.00 USD for anything else."""
+    if currency != "INR":
+        return f"{value:,.2f} {currency}"
+    whole, paise = f"{abs(value):.2f}".split(".")
+    head, tail = whole[:-3], whole[-3:]
+    groups = []
+    while head:
+        groups.insert(0, head[-2:])
+        head = head[:-2]
+    return f"{'-' if value < 0 else ''}₹{','.join([*groups, tail])}.{paise}"
