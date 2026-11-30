@@ -60,7 +60,7 @@ export function useChange<In, Out = unknown>(
 
 /** Currency formatting in the user's own currency. */
 export function useMoney() {
-  const currency = useSession().data?.user?.currency ?? "USD";
+  const currency = useSession().data?.user?.currency ?? "INR";
   return useMemo(() => {
     const make = (extra: Intl.NumberFormatOptions) =>
       new Intl.NumberFormat(currency === "INR" ? "en-IN" : "en-US", {
@@ -72,13 +72,13 @@ export function useMoney() {
     const whole = make({ maximumFractionDigits: 0 });
     const compact = make({ notation: "compact", maximumFractionDigits: 1 });
     return {
-      /** $1,234.50 */
+      /** ₹1,23,456.50 */
       exact: (n: number) => exact.format(n),
-      /** $1,235 */
+      /** ₹1,23,457 */
       whole: (n: number) => whole.format(n),
-      /** $1.2K, for axes */
+      /** ₹1.2L, for axes */
       compact: (n: number) => compact.format(n),
-      /** +$20.00 / −$20.00 */
+      /** +₹20.00 / −₹20.00 */
       signed: (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${exact.format(Math.abs(n))}`,
       symbol: exact.formatToParts(0).find((p) => p.type === "currency")?.value ?? currency,
     };

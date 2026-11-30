@@ -37,14 +37,14 @@ export default function OverviewPage() {
   const valid = Boolean(dates.start && dates.end && dates.start <= dates.end);
   const filters = { ...dates, account: account === "all" ? null : account };
   const summary = useApi<Summary>(`summary${query(filters)}`, { enabled: valid });
-  const recent = useApi<TransactionPage>(`transactions${query({ ...filters, page_size: 8 })}`, { enabled: valid });
+  const recent = useApi<TransactionPage>(`transactions${query({ ...filters, page_size: 6 })}`, { enabled: valid });
   const empty = accounts.data?.length === 0;
 
   return (
     <main className="pb-16">
       <title>Overview · Finovo</title>
-      <div className="bg-brand px-4 pb-20 pt-7 text-white sm:px-6">
-        <div className="mx-auto max-w-screen-2xl space-y-6 lg:px-0">
+      <div className="bg-brand px-4 pb-20 pt-7 text-white sm:px-6 lg:px-8">
+        <div className="space-y-6">
           <div className="space-y-2">
             <h1 className="text-balance text-2xl font-semibold tracking-tight md:text-3xl">
               Welcome back{user?.display_name ? `, ${user.display_name}` : ""} <span aria-hidden>👋</span>
@@ -84,7 +84,7 @@ export default function OverviewPage() {
         </div>
       </div>
 
-      <div className="mx-auto -mt-12 max-w-screen-2xl space-y-8 px-4 sm:px-6">
+      <div className="-mt-12 space-y-8 px-4 sm:px-6 lg:px-8">
         {empty ? (
           <div className="rounded-xl bg-card p-2 shadow-md">
             <StarterKit />
@@ -94,13 +94,13 @@ export default function OverviewPage() {
             <Loaded query={summary} skeleton="h-32 rounded-xl border bg-card">
               {(s) => (
                 <StatRow>
-                  <Stat label="Remaining" value={money.exact(s.net)} icon={<Wallet className="text-emerald-500" />}>
+                  <Stat label="Remaining" value={money.whole(s.net)} icon={<Wallet className="text-emerald-500" />}>
                     <Delta value={s.changes.net} />
                   </Stat>
-                  <Stat label="Income" value={money.exact(s.income)} icon={<TrendingUp className="text-blue-500" />}>
+                  <Stat label="Income" value={money.whole(s.income)} icon={<TrendingUp className="text-blue-500" />}>
                     <Delta value={s.changes.income} />
                   </Stat>
-                  <Stat label="Spending" value={money.exact(s.expenses)} icon={<TrendingDown className="text-pink-500" />}>
+                  <Stat label="Spending" value={money.whole(s.expenses)} icon={<TrendingDown className="text-pink-500" />}>
                     <Delta value={s.changes.expenses} goodWhen="down" />
                   </Stat>
                   <Stat label="Savings rate" value={s.savings_rate_pct === null ? "No income" : `${s.savings_rate_pct}%`} icon={<PiggyBank className="text-violet-500" />}>
@@ -229,7 +229,7 @@ function CashPanel() {
           <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
             <div>
               <p className="text-sm text-muted-foreground">Cash across all accounts, after card balances</p>
-              <p className="mt-1 text-4xl font-semibold tracking-tight">{money.exact(f.starting_cash)}</p>
+              <p className="mt-1 text-4xl font-semibold tracking-tight">{money.whole(f.starting_cash)}</p>
               <p className="mt-1.5 text-sm text-muted-foreground">
                 {f.first_shortfall ? (
                   <>
@@ -249,7 +249,7 @@ function CashPanel() {
               </Link>
             </Button>
           </div>
-          <CashRibbon forecast={f} height={412} />
+          <CashRibbon forecast={f} height={475} />
         </Panel>
       )}
     </Loaded>

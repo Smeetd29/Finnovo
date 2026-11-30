@@ -158,7 +158,7 @@ test("streams guided chat from fake Ollama, reopens the warning and confirms a p
     await page.getByRole("button", { name: "Send" }).click();
   };
   await ask("When does my cash fall below my floor?");
-  const warning = page.getByText("These figures aren't in your books: $987,654.32", { exact: true });
+  const warning = page.getByText("These figures aren't in your books: ₹9,87,654.32", { exact: true });
   await expect(warning).toBeVisible();
   await history.getByRole("button", { name: "New chat" }).click();
   await expect(warning).toHaveCount(0);

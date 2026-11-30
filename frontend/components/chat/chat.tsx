@@ -214,7 +214,7 @@ export function Chat({ chat, className }: { chat: ChatState; className?: string 
           pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
         }}
       >
-        <div className="mx-auto max-w-2xl space-y-6">
+        <div className="mx-auto max-w-4xl space-y-6">
           {messages.length === 0 ? (
             <div className="space-y-5 pt-6">
               <div className="space-y-1.5">
@@ -261,7 +261,7 @@ export function Chat({ chat, className }: { chat: ChatState; className?: string 
 
       <div className="px-4 pb-4">
         <form
-          className="mx-auto max-w-2xl rounded-xl border bg-card p-2 shadow-sm focus-within:border-primary"
+          className="mx-auto max-w-4xl rounded-xl border bg-card p-2 shadow-sm focus-within:border-primary"
           onSubmit={(e) => {
             e.preventDefault();
             submit(draft);
@@ -283,7 +283,7 @@ export function Chat({ chat, className }: { chat: ChatState; className?: string 
                 submit(draft);
               }
             }}
-            className="block max-h-40 min-h-9 w-full resize-none bg-transparent px-2 py-1.5 text-[0.9375rem] outline-none [field-sizing:content] placeholder:text-muted-foreground focus-visible:ring-0 focus-visible:ring-offset-0"
+            className="block max-h-40 min-h-9 w-full resize-none bg-transparent px-2 py-1.5 text-base outline-none [field-sizing:content] placeholder:text-muted-foreground focus-visible:ring-0 focus-visible:ring-offset-0"
           />
           <div className="flex items-center gap-1.5">
             <ModelPicker chat={chat} />
@@ -321,7 +321,7 @@ function ModelPicker({ chat }: { chat: ChatState }) {
       onChange={chat.setModel}
       placeholder="Pick a model"
       options={models.map((m) => ({ value: m.id, label: `${m.name} · ${place[m.where]}` }))}
-      className="h-8 w-auto min-w-0 max-w-[16rem] gap-1.5 border-transparent bg-transparent px-2 text-xs text-muted-foreground shadow-none hover:bg-muted [&>span]:min-w-0 [&>span]:truncate [&>svg]:shrink-0"
+      className="h-8 w-auto min-w-0 max-w-[22rem] gap-1.5 border-transparent bg-transparent px-2 text-xs text-muted-foreground shadow-none hover:bg-muted [&>span]:min-w-0 [&>span]:truncate [&>svg]:shrink-0"
     />
   );
 }
@@ -336,7 +336,7 @@ function ModelNote({ model }: { model: ModelInfo | null }) {
     "ollama-cloud": "This model runs on Ollama's servers, so figures it looks up leave this computer.",
     local: "Runs on this computer. Small local models make mistakes, so check important figures.",
       }[model.where];
-  return <p className="mx-auto mt-2 max-w-2xl text-center text-xs text-muted-foreground">{text}</p>;
+  return <p className="mx-auto mt-2 max-w-4xl text-center text-xs text-muted-foreground">{text}</p>;
 }
 
 function NoModel({ chat }: { chat: ChatState }) {
@@ -379,7 +379,7 @@ function Bubble({
   if (m.role === "user") {
     return (
       <div className="flex justify-end">
-        <p className="max-w-[85%] whitespace-pre-wrap rounded-xl rounded-br-sm bg-primary px-3.5 py-2 text-[0.9375rem] text-primary-foreground [overflow-wrap:anywhere]">
+        <p className="max-w-[85%] whitespace-pre-wrap rounded-xl rounded-br-sm bg-primary px-3.5 py-2 text-base text-primary-foreground [overflow-wrap:anywhere]">
           {m.text}
         </p>
       </div>

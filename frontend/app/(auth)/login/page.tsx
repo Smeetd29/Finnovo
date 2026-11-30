@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { ChartSpline, PieChart, Sparkles } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
@@ -13,6 +14,12 @@ import { Label } from "@/components/ui/label";
 import { api, type ApiError } from "@/lib/api";
 import { type Session, useSession } from "@/lib/hooks";
 import type { User } from "@/lib/types";
+
+const POINTS = [
+  { icon: ChartSpline, title: "Cash forecast", text: "Your balance carried forward by the invoices and bills on your books." },
+  { icon: PieChart, title: "Budgets and reports", text: "See where the money went each month, and what is left to spend." },
+  { icon: Sparkles, title: "Ask your books", text: "Get answers from your own figures. You approve every change." },
+];
 
 export default function LoginPage() {
   const [mode, setMode] = useState<"in" | "up">("in");
@@ -52,13 +59,13 @@ export default function LoginPage() {
     setForm((f) => ({ ...f, [name]: e.target.value }));
 
   return (
-    <main className="grid min-h-dvh lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+    <main className="grid min-h-dvh lg:grid-cols-[minmax(26rem,2fr)_minmax(0,3fr)]">
       <title>Sign in · Finovo</title>
       <div className="flex flex-col px-6 py-8 sm:px-12">
         <Logo />
-        <div className="m-auto w-full max-w-sm space-y-7 py-10">
+        <div className="m-auto w-full max-w-md space-y-7 py-10 [&_button]:h-11 [&_input]:h-11 [&_p_button]:h-auto [&_[role=checkbox]]:h-4">
           <div className="space-y-1.5">
-            <h1 className="text-balance text-2xl font-semibold tracking-tight">
+            <h1 className="text-balance text-3xl font-semibold tracking-tight">
               {up ? "Create your account" : "Sign in to Finovo"}
             </h1>
             <p className="text-sm text-muted-foreground">
@@ -133,15 +140,23 @@ export default function LoginPage() {
         </div>
       </div>
 
-      <div className="relative hidden overflow-hidden bg-brand text-white lg:flex lg:flex-col lg:justify-center">
-        <div className="space-y-10 px-14">
-          <p className="max-w-md text-balance text-4xl font-semibold leading-[1.15] tracking-tight">
+      <div className="relative hidden overflow-hidden bg-brand text-white lg:sticky lg:top-0 lg:block lg:h-dvh">
+        <div className="flex h-full flex-col justify-between gap-6 p-10 2xl:p-16">
+          <p className="text-balance text-4xl font-semibold leading-[1.1] 2xl:text-6xl tracking-tight">
             See the cash dip before it happens.
           </p>
           <Horizon />
-          <p className="max-w-sm text-pretty text-white">
-            Your real balance, carried forward by the invoices, bills and habits already on your books.
-          </p>
+          <ul className="grid gap-4 xl:grid-cols-3">
+            {POINTS.map(({ icon: Icon, title, text }) => (
+              <li key={title} className="flex gap-3 rounded-xl border border-white/20 bg-white/10 p-4 xl:block xl:space-y-1.5">
+                <Icon className="size-6 shrink-0" aria-hidden />
+                <div className="space-y-1">
+                  <p className="font-semibold">{title}</p>
+                  <p className="text-pretty text-sm">{text}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
         </div>
       </div>
     </main>
@@ -150,7 +165,7 @@ export default function LoginPage() {
 
 function Horizon() {
   return (
-    <svg viewBox="0 0 560 220" className="w-full max-w-xl" role="img" aria-label="A balance line that is solid up to today, then continues as a projection with a dip below the cash floor">
+    <svg viewBox="0 0 560 220" className="min-h-0 w-full flex-1 basis-0" role="img" aria-label="A balance line that is solid up to today, then continues as a projection with a dip below the cash floor">
       <path d="M250 88C300 70 322 150 372 150S470 60 556 34V96C480 108 440 186 372 190S300 122 250 88Z" fill="#fff" opacity=".16" />
       <path d="M0 122H560" stroke="#fff" strokeWidth="1.5" strokeDasharray="6 5" opacity=".6" />
       <text x="0" y="140" fill="#fff" fontSize="12">Cash floor</text>

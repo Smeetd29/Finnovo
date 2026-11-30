@@ -14,7 +14,7 @@ import { type Session, useApi, useChange, useSession } from "@/lib/hooks";
 import type { Memory, User } from "@/lib/types";
 
 const CURRENCIES = {
-  USD: "US dollar", EUR: "Euro", GBP: "British pound", INR: "Indian rupee", CAD: "Canadian dollar",
+  INR: "Indian rupee", USD: "US dollar", EUR: "Euro", GBP: "British pound", CAD: "Canadian dollar",
   AUD: "Australian dollar", JPY: "Japanese yen", SGD: "Singapore dollar", AED: "UAE dirham",
 };
 

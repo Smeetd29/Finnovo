@@ -103,7 +103,7 @@ export function ActivityChart({ days, className }: { days: Day[]; className: str
       <Legend items={series.map(({ label, color }) => ({ label, color }))} />
       <div className={className}>
         <ResponsiveContainer width="100%" height="100%">
-        <AreaChart data={data} margin={{ top: 4, right: 4, left: 0, bottom: 0 }}>
+        <AreaChart data={data} margin={{ top: 8, right: 20, left: 0, bottom: 0 }}>
           <defs>
             {series.map(({ key, color }) => (
               <linearGradient key={key} id={`fill-${key}`} x1="0" y1="0" x2="0" y2="1">
@@ -114,7 +114,7 @@ export function ActivityChart({ days, className }: { days: Day[]; className: str
           </defs>
           {GRID}
           <XAxis dataKey="date" {...AXIS} tickMargin={8} tickFormatter={(v) => day(v)} minTickGap={32} />
-          <YAxis {...AXIS} width={52} tickFormatter={money.compact} />
+          <YAxis {...AXIS} width={68} tickFormatter={money.compact} />
           <Tooltip
             cursor={{ stroke: "var(--axis)", strokeWidth: 1 }}
             content={({ active, payload }) => {
@@ -141,10 +141,10 @@ export function NetChart({ days, height = 180 }: { days: Day[]; height?: number 
   const rows = data.map((d) => ({ date: d.date, net: d.income - d.expenses }));
   return (
     <ResponsiveContainer width="100%" height={height}>
-      <LineChart data={rows} margin={{ top: 4, right: 4, left: 0, bottom: 0 }}>
+      <LineChart data={rows} margin={{ top: 8, right: 20, left: 0, bottom: 0 }}>
         {GRID}
         <XAxis dataKey="date" {...AXIS} tickMargin={8} tickFormatter={(v) => day(v)} minTickGap={32} />
-        <YAxis {...AXIS} width={52} tickFormatter={money.compact} />
+        <YAxis {...AXIS} width={68} tickFormatter={money.compact} />
         <ReferenceLine y={0} stroke="var(--axis)" />
         <Tooltip
           cursor={{ stroke: "var(--axis)", strokeWidth: 1 }}
@@ -167,9 +167,9 @@ export function SpendingDonut({ rows, format: show }: { rows: { name: string; sp
   const color = (i: number) => SLICES[i] ?? OTHER;
   return (
     <div className="grid items-center gap-5 sm:grid-cols-2 lg:grid-cols-1 2xl:grid-cols-2">
-      <ResponsiveContainer width="100%" height={230}>
+      <ResponsiveContainer width="100%" height={300}>
         <PieChart>
-          <Pie data={rows} dataKey="spent" nameKey="name" innerRadius={62} outerRadius={100} paddingAngle={2} stroke="none" isAnimationActive={false}>
+          <Pie data={rows} dataKey="spent" nameKey="name" innerRadius="56%" outerRadius="92%" paddingAngle={2} stroke="none" isAnimationActive={false}>
             {rows.map((r, i) => (
               <Cell key={r.name} fill={color(i)} />
             ))}
@@ -184,7 +184,7 @@ export function SpendingDonut({ rows, format: show }: { rows: { name: string; sp
       </ResponsiveContainer>
       <ul className="space-y-2 text-sm">
         {rows.map((r, i) => (
-          <li key={r.name} className="flex items-center gap-2.5 rounded-lg border px-3 py-2">
+          <li key={r.name} className="flex items-center gap-2.5 rounded-lg border px-3 py-2.5">
             <span className="size-3 shrink-0 rounded-full" style={{ background: color(i) }} aria-hidden />
             <span className="min-w-0 flex-1 truncate font-medium">{r.name}</span>
             <span className="shrink-0 font-semibold tabular-nums">{r.share_pct.toFixed(0)}%</span>
@@ -213,7 +213,7 @@ export function FlowChart({ days, monthly = false, height = 250 }: { days: Day[]
         <BarChart data={data} barGap={2} barCategoryGap="22%" margin={{ top: 4, right: 0, left: 0, bottom: 0 }}>
           {GRID}
           <XAxis dataKey="date" {...AXIS} tickMargin={8} tickFormatter={(v) => day(v, monthly ? "MMM yy" : "MMM d")} minTickGap={28} />
-          <YAxis {...AXIS} width={52} tickFormatter={money.compact} />
+          <YAxis {...AXIS} width={68} tickFormatter={money.compact} />
           <Tooltip
             cursor={{ fill: "var(--grid)", opacity: 0.5 }}
             content={({ active, payload }) => {
@@ -305,7 +305,7 @@ export function CashRibbon({
       <ResponsiveContainer width="100%" height={height}>
         <ComposedChart
           data={data}
-          margin={{ top: 18, right: 8, left: 0, bottom: 0 }}
+          margin={{ top: 24, right: 28, left: 0, bottom: 0 }}
           onClick={(state) => {
             const date = state?.activeLabel as string | undefined;
             if (onPick && date && date > today) onPick(date);
@@ -314,7 +314,7 @@ export function CashRibbon({
         >
           {GRID}
           <XAxis dataKey="date" {...AXIS} tickMargin={8} tickFormatter={(v) => day(v)} minTickGap={36} />
-          <YAxis {...AXIS} width={56} tickFormatter={money.compact} domain={[ticks[0], ticks[ticks.length - 1]]} ticks={ticks} interval={0} />
+          <YAxis {...AXIS} width={68} tickFormatter={money.compact} domain={[ticks[0], ticks[ticks.length - 1]]} ticks={ticks} interval={0} />
           <Tooltip
             cursor={{ stroke: "var(--axis)", strokeWidth: 1 }}
             content={({ active, payload }) => {
@@ -363,7 +363,7 @@ export function CashRibbon({
           <ReferenceLine
             x={today}
             stroke="var(--axis)"
-            label={{ value: "Today", position: "top", fontSize: 11, fill: "hsl(var(--muted-foreground))" }}
+            label={{ value: "Today", position: "top", fontSize: 15, fill: "hsl(var(--muted-foreground))" }}
           />
           {picked ? <ReferenceLine x={picked} stroke="hsl(var(--foreground))" strokeWidth={1} /> : null}
           <Line dataKey="actual" stroke="var(--series-1)" strokeWidth={2} dot={false} isAnimationActive={false} />
@@ -407,7 +407,7 @@ export function ColumnChart<T extends object>({
       <BarChart data={data} margin={{ top: 4, right: 0, left: 0, bottom: 0 }} barCategoryGap="18%">
         {GRID}
         <XAxis dataKey={x} {...AXIS} tickMargin={8} tickFormatter={name} minTickGap={14} />
-        <YAxis {...AXIS} width={36} allowDecimals={false} />
+        <YAxis {...AXIS} width={48} allowDecimals={false} />
         <Tooltip
           cursor={{ fill: "var(--grid)", opacity: 0.5 }}
           content={({ active, payload }) => {

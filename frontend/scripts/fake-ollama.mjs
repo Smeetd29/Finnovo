@@ -29,7 +29,7 @@ export async function startFakeOllama() {
     } else {
       write("I checked your ");
       await setTimeout(300);
-      write("forecast. One figure is $987,654.32.");
+      write("forecast. One figure is ₹9,87,654.32.");
     }
     response.end(JSON.stringify({ done: true, done_reason: "stop" }) + "\n");
   });

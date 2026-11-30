@@ -19,7 +19,7 @@ export function Page({
   children: React.ReactNode;
 }) {
   return (
-    <main className="mx-auto w-full max-w-screen-2xl space-y-6 px-4 pb-16 pt-6 sm:px-6 lg:px-6">
+    <main className="w-full space-y-6 px-4 pb-16 pt-6 sm:px-6 lg:px-8">
       <title>{`${title} · Finovo`}</title>
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <div className="space-y-1">
@@ -53,7 +53,7 @@ export function Panel({
       {title ? (
         <div className="mb-4 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
           <div className="space-y-0.5">
-            <h2 className="font-semibold tracking-tight">{title}</h2>
+            <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
             {description ? <p className="text-sm text-muted-foreground">{description}</p> : null}
           </div>
           {actions}
@@ -163,7 +163,7 @@ export function Stat({
     <div className={cn("flex min-w-0 items-start justify-between gap-2 rounded-xl border bg-card p-4 shadow-md shadow-slate-200/50 sm:p-5", className)}>
       <div className="min-w-0 space-y-1">
         <p className="text-sm font-medium text-muted-foreground">{label}</p>
-        <p className="truncate text-xl font-semibold tabular-nums tracking-tight sm:text-2xl">{value}</p>
+        <p className="text-lg font-semibold tabular-nums tracking-tight [overflow-wrap:anywhere] sm:text-2xl">{value}</p>
         {children}
       </div>
       {icon ? <span className="hidden shrink-0 sm:block [&_svg]:size-8 [&_svg]:stroke-[1.5]" aria-hidden>{icon}</span> : null}

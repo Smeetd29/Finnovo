@@ -88,26 +88,11 @@ function TopBar() {
   const { open } = useAsk();
   return (
     <header className="sticky top-0 z-40 bg-brand text-white shadow-sm print:hidden">
-      <div className="mx-auto flex h-14 max-w-screen-2xl items-center gap-2 px-3 sm:px-6 xl:gap-5">
+      <div className="flex h-14 items-center gap-2 px-2 sm:gap-3 sm:px-4 lg:px-6">
         <NavMenu pathname={pathname} />
-        <Link href="/" aria-label="Finovo overview" className="max-xl:flex-1">
+        <Link href="/" aria-label="Finovo overview" className="mr-auto">
           <Logo onDark />
         </Link>
-        <nav className="hidden min-w-0 flex-1 items-center gap-0.5 xl:flex" aria-label="Main">
-          {LINKS.map(({ href, label }) => (
-            <Link
-              key={href}
-              href={href}
-              aria-current={pathname === href ? "page" : undefined}
-              className={cn(
-                "shrink-0 rounded-md px-2 py-1.5 text-sm font-medium transition-colors 2xl:px-3",
-                pathname === href ? "bg-white text-primary shadow-sm" : "hover:bg-white/15",
-              )}
-            >
-              {label}
-            </Link>
-          ))}
-        </nav>
         <button
           type="button"
           onClick={() => open()}
@@ -154,12 +139,12 @@ function SignOut() {
   );
 }
 
-/** The same links as the bar, for screens too narrow to show them in a row. */
+/** Every page, in a panel that slides in from the left. */
 function NavMenu({ pathname }: { pathname: string }) {
   const [shown, setShown] = useState(false);
   return (
     <DialogPrimitive.Root open={shown} onOpenChange={setShown}>
-      <DialogPrimitive.Trigger className="rounded-lg p-2 hover:bg-white/15 xl:hidden" aria-label="Open menu">
+      <DialogPrimitive.Trigger className="rounded-lg p-2 hover:bg-white/15" aria-label="Open menu" title="Menu">
         <Menu className="size-5" aria-hidden />
       </DialogPrimitive.Trigger>
       <DialogPrimitive.Portal>

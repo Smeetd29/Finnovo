@@ -16,7 +16,7 @@
     --secondary: 210 40% 96%;
     --secondary-foreground: 222 47% 15%;
     --muted: 210 40% 96%;
-    --muted-foreground: 215 19% 40%;
+    --muted-foreground: 215 25% 32%;
     --accent: 213 90% 96%;
     --accent-foreground: 213 79% 35%;
     --destructive: 347 77% 45%;
@@ -45,6 +45,9 @@
   * {
     @apply border-border;
   }
+  html {
+    font-size: 106.25%;
+  }
   body {
     @apply bg-background font-sans text-foreground antialiased;
   }
@@ -63,7 +66,7 @@
 
 @layer components {
   .prose-chat {
-    @apply space-y-3 text-[0.9375rem] leading-relaxed [overflow-wrap:anywhere];
+    @apply space-y-3 text-base leading-relaxed [overflow-wrap:anywhere];
   }
   .prose-chat ul {
     @apply list-disc space-y-1 pl-5;
@@ -100,7 +103,7 @@
 /* Recharts draws text itself, so it needs the text tokens handed to it. Kept out
    of @layer: Tailwind drops layered classes it can't find in our own source. */
 .recharts-cartesian-axis-tick-value {
-  @apply fill-muted-foreground text-[11px] tabular-nums;
+  @apply fill-muted-foreground text-xs tabular-nums;
 }
 .recharts-surface:focus,
 .recharts-wrapper *:focus {
