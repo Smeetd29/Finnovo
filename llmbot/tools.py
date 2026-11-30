@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from finance.models import Category, Goal, Transaction
 from finance.services import analytics, categorizing, forecast, market, pricing
-from finance.services.common import user_today
+from finance.services.common import profile_for, show_money, user_today
 
 from . import actions
 
@@ -252,8 +252,8 @@ class Proposed(dict):
         self.action = action
 
 
-def plain(value: Decimal) -> str:
-    return f"{value:,.2f}"
+def shown(chat, value: Decimal) -> str:
+    return show_money(value, profile_for(chat.user).currency)
 
 
 def propose_transaction(chat, args: NewTransaction):
@@ -266,7 +266,7 @@ def propose_transaction(chat, args: NewTransaction):
     return Proposed(
         actions.propose(
             chat, "transaction", f"Add transaction: {args.payee}",
-            [["Amount", plain(args.amount)], ["Account", account.name],
+            [["Amount", shown(chat, args.amount)], ["Account", account.name],
              ["Category", category.name if category else "None"], ["Date", day.isoformat()]]
             + ([["Notes", args.notes]] if args.notes else []),
             {"payee": args.payee, "amount": str(args.amount), "account": account.id,
@@ -279,7 +279,7 @@ def propose_goal(chat, args: NewGoal):
     return Proposed(
         actions.propose(
             chat, "goal", f"Create goal: {args.title}",
-            [["Target", plain(args.target_amount)], ["Saved so far", plain(args.current_amount)],
+            [["Target", shown(chat, args.target_amount)], ["Saved so far", shown(chat, args.current_amount)],
              ["Due", args.target_date.isoformat()]],
             args.model_dump(mode="json"),
         )
@@ -291,7 +291,7 @@ def propose_goal_progress(chat, args: GoalProgress):
     return Proposed(
         actions.propose(
             chat, "goal_progress", f"Update goal: {goal.title}",
-            [["Now", plain(goal.current_amount)], ["Change to", plain(args.current_amount)]],
+            [["Now", shown(chat, goal.current_amount)], ["Change to", shown(chat, args.current_amount)]],
             {"id": goal.id, "current_amount": str(args.current_amount)},
         )
     )
@@ -302,7 +302,7 @@ def propose_budget(chat, args: SetBudget):
     return Proposed(
         actions.propose(
             chat, "budget", f"Change {category.name} budget",
-            [["Now", plain(category.monthly_budget)], ["Change to", plain(args.monthly_budget)]],
+            [["Now", shown(chat, category.monthly_budget)], ["Change to", shown(chat, args.monthly_budget)]],
             {"id": category.id, "monthly_budget": str(args.monthly_budget)},
         )
     )
@@ -313,8 +313,8 @@ def propose_price(chat, args: SetPrice):
     return Proposed(
         actions.propose(
             chat, "price", f"Change price of {product.name}",
-            [["Now", plain(product.price)], ["Change to", plain(args.price)],
-             ["Unit cost", plain(product.unit_cost)]],
+            [["Now", shown(chat, product.price)], ["Change to", shown(chat, args.price)],
+             ["Unit cost", shown(chat, product.unit_cost)]],
             {"id": product.id, "price": str(args.price)},
         )
     )

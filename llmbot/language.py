@@ -14,6 +14,8 @@ MONTHS["sept"] = 9
 MONTH = "(" + "|".join(sorted(MONTHS, key=len, reverse=True)) + ")"
 DAYS = [d.lower() for d in calendar.day_name]
 WORDS = {"a": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "twelve": 12}
+UNIT = r"k|l|lakhs?|lacs?|cr|crores?"
+RS = re.compile(r"\brs\b\.?\s*", re.I)
 COUNT = r"(\d{1,3}|" + "|".join(WORDS) + ")"
 ISO = r"\b(\d{4})-(\d{2})-(\d{2})\b"
 MONTH_DAY = rf"\b{MONTH}\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?\b(?:,?\s+(\d{{4}}))?"
@@ -139,7 +141,7 @@ def deadline(text: str, today: date) -> date | None:
 
 def amounts(text: str) -> list[Decimal]:
     """Sums of money mentioned, leaving out dates, durations, counts and percentages."""
-    low = text.lower()
+    low = RS.sub("₹", text.lower())
     for pattern in (
         ISO, MONTH_DAY, DAY_MONTH, MONTH_YEAR,
         r"\b(?:in|by|of|since)\s+(?:19|20)\d\d\b(?![.,]\d)",
@@ -147,8 +149,13 @@ def amounts(text: str) -> list[Decimal]:
         r"\d[\d,.]*\s*(?:%|percent)",
     ):
         low = re.sub(pattern, " ", low)
-    found = re.findall(r"(?<![\w.])(?:[$€£₹]\s?)?(\d[\d,]*(?:\.\d+)?)\s?(k\b)?(?![\w])", low)
-    return [Decimal(n.replace(",", "")) * (1000 if k else 1) for n, k in found]
+    found = re.findall(r"(?<![\w.])(?:[$€£₹]\s?)?(\d[\d,]*(?:\.\d+)?)\s?(?:(" + UNIT + r")\b)?(?![\w])", low)
+    return [Decimal(n.replace(",", "")) * _scale(unit) for n, unit in found]
+
+
+def _scale(unit: str) -> int:
+    unit = unit.lower()
+    return 1000 if unit == "k" else 100_000 if unit.startswith("l") else 10_000_000 if unit.startswith("cr") else 1
 
 
 def _words(text: str) -> set[str]:
@@ -173,22 +180,22 @@ def is_question(text: str) -> bool:
     )
 
 
-FIGURE = re.compile(r"(?<![\w.])([$€£₹]\s?)?(\d+(?:,\d{3})*(?:\.\d+)?)\s?(k\b|%)?", re.I)
+FIGURE = re.compile(r"(?<![\w.])([$€£₹]\s?)?(\d+(?:,\d{2,3})*(?:\.\d+)?)\s?((?:" + UNIT + r")\b|%)?", re.I)
 
 
 def unsupported(answer: str, *sources: str) -> list[str]:
     """Money-sized figures in an answer that appear nowhere in what it was given."""
     known = [
-        (Decimal(n.replace(",", "")) * (1000 if unit.lower() == "k" else 1), unit == "%")
-        for s in sources for _, n, unit in FIGURE.findall(s)
+        (Decimal(n.replace(",", "")) * _scale(unit), unit == "%")
+        for s in sources for _, n, unit in FIGURE.findall(RS.sub("₹", s))
     ]
     known_dates = {n for s in sources for n in re.findall(r"\b(?:19|20)\d\d\b", s)}
     out = []
-    for symbol, raw, unit in FIGURE.findall(answer):
+    for symbol, raw, unit in FIGURE.findall(RS.sub("₹", answer)):
         value = Decimal(raw.replace(",", ""))
         if (raw in known_dates and not symbol and not unit) or (value < 100 and not symbol and not unit and "." not in raw):
             continue  # small counts and days of the month
-        scale = 1000 if unit.lower() == "k" else 1
+        scale = _scale(unit)
         # Rounded versions of a real figure are fine.
         step = Decimal(scale) / (10 ** len(raw.partition(".")[2]))
         if not any(percent == (unit == "%") and abs(k - value * scale) <= step / 2 for k, percent in known):

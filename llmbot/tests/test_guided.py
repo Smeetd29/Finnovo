@@ -6,7 +6,7 @@ from django.test import SimpleTestCase
 from llmbot import guided, language
 from llmbot.models import Memory
 from finance.models import Goal, Product, Transaction
-from finance.services.common import user_today
+from finance.services.common import show_money, user_today
 
 from .test_assistant import AssistantCase
 
@@ -35,6 +35,13 @@ class LanguageTests(SimpleTestCase):
             language.amounts("$1,200.50 and 2k over 6 weeks at 12.75% and 5 percent"),
             [Decimal("1200.50"), Decimal("2000")],
         )
+
+    def test_rupees(self):
+        self.assertEqual(show_money(Decimal("-2450000.5"), "INR"), "-₹24,50,000.50")
+        self.assertEqual(show_money(Decimal("950"), "INR"), "₹950.00")
+        self.assertEqual(language.amounts("Rs. 1,50,000 and 2.5 lakh and ₹1 crore"), [Decimal(150000), Decimal(250000), Decimal(10000000)])
+        books = "Cash today: ₹24,50,000.50. Rent: ₹1,87,000.00."
+        self.assertEqual(language.unsupported("You have ₹24.5 lakh, Rs 1,87,000 rent and ₹9,00,000 spare.", books), ["₹9,00,000"])
 
     def test_unsupported(self):
         self.assertEqual(
@@ -149,5 +156,5 @@ class GuidedTests(AssistantCase):
         engine = FakeEngine()
         events = self.send(engine, "What was my best month?")
         self.assertEqual(next(e["label"] for e in events if e["type"] == "step"), "Reading your monthly report")
-        self.assertIn(f"Highest net among completed months with activity: {month:%B %Y}, 123.00", engine.writes[0][2])
+        self.assertIn(f"Highest net among completed months with activity: {month:%B %Y}, ₹123.00", engine.writes[0][2])
         self.assertIn(f"{self.day:%B %Y} (incomplete)", engine.writes[0][2])

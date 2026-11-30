@@ -6,7 +6,7 @@ from django.db.models import Q, Sum
 
 from finance.models import Goal, Transaction
 from finance.services import analytics, forecast, market, pricing
-from finance.services.common import profile_for, user_today
+from finance.services.common import profile_for, show_money, user_today
 
 
 class Books:
@@ -15,7 +15,7 @@ class Books:
         self.currency = profile_for(user).currency
 
     def money(self, value) -> str:
-        return f"{value:,.2f} {self.currency}"
+        return show_money(value, self.currency)
 
     def cash(self):
         accounts = list(analytics.accounts_with_balance(self.user))

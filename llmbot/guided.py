@@ -116,7 +116,7 @@ def topics(user, text: str) -> dict[str, str]:
         return {"add_goal": WRITES["add_goal"]}
     if goal and re.search(r"\b(?:saved|put|update|add|progress)\b", low):
         return {"goal_progress": WRITES["goal_progress"]}
-    if re.search(r"\b(?:paid|received|spent|record|got|sold|deposit(?:ed)?)\b|\badd\s+(?:a\b|[$€£₹]?\d)", low):
+    if re.search(r"\b(?:paid|received|spent|record|got|sold|deposit(?:ed)?)\b|\badd\s+(?:a\b|(?:[$€£₹]|rs\.?\s*)?\d)", low):
         return {"add_transaction": WRITES["add_transaction"]}
     if money:
         return options | {k: WRITES[k] for k in ("add_transaction", "add_goal")}
@@ -159,7 +159,7 @@ def one_amount(text: str, what: str):
     found = language.amounts(text)
     if len(set(found)) != 1:
         raise Ask(f"What should the {what} be? Send it with a single amount, like 250.")
-    if re.search(r"\bby\s+[$€£₹]?\s?\d", text.lower()):
+    if re.search(r"\bby\s+(?:[$€£₹]|rs\.?\s*)?\s?\d", text.lower()):
         raise Ask(f"Tell me the new total for the {what}, rather than how much to change it by.")
     return found[0]
 
@@ -194,7 +194,7 @@ def transaction_args(engine, user, text: str) -> dict:
     last = Transaction.objects.filter(user=user, payee__iexact=payee, is_transfer=False).select_related("account").first()
     received = bool(re.search(
         r"\b(?:received|got paid|paid me|refund(?:ed)?|deposit(?:ed)?|earned|sold)\b"
-        r"|\bgot\s+[$€£₹]?\s*\d.+\bfrom\b", text.lower()
+        r"|\bgot\s+(?:[$€£₹]|rs\.?\s*)?\s*\d.+\bfrom\b", text.lower()
     ))
     return {
         "payee": last.payee if last else payee,
